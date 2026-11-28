@@ -1,6 +1,7 @@
 """이미지 공지 도구 테스트. 학교 사이트로 요청하지 않도록 조회 함수를 바꿔 둔다."""
 
 import asyncio
+import struct
 
 import pytest
 from common.errors import ToolError
@@ -9,7 +10,7 @@ from mcp.client import Client
 
 from mjc_connector import notice_image, server
 
-PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 32
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + b"\x00\x00\x00\x0a\x00\x00\x00\x0a" + b"0" * 16
 SCHOOL_IMG = "https://mjcms.mjc.ac.kr/upload/poster.png"
 
 
@@ -112,3 +113,14 @@ def test_screen_allows_every_school_image_host():
 def test_www_school_images_are_allowed(notice):
     notice(["https://www.mjc.ac.kr/upload/x.png"])
     assert notice_image.show_notice_image("1:BM1:BD1").image_url == "https://www.mjc.ac.kr/upload/x.png"
+
+def _png(width, height):
+    return b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + struct.pack(">II", width, height) + b"0" * 16
+
+
+def test_rejects_images_longer_than_the_ai_limit(notice):
+    notice([SCHOOL_IMG], data=_png(900, 8001))
+    with pytest.raises(ToolError):
+        notice_image.get_notice_image("1:BM1:BD1")
+    notice([SCHOOL_IMG], data=_png(992, 7878))
+    assert notice_image.get_notice_image("1:BM1:BD1").data

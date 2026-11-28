@@ -9,6 +9,7 @@
 """
 
 import re
+import struct
 from functools import cache
 from importlib import resources
 from urllib.parse import urlparse
@@ -26,6 +27,8 @@ UI_URI = "ui://mjc/notice-image"
 SCHOOL_IMAGE_HOSTS = ["https://mjcms.mjc.ac.kr", "https://www.mjc.ac.kr"]
 # 이미지는 base64로 바뀌어 약 4/3배가 되므로, AI 쪽 이미지 크기 제한(약 5MB)을 넘지 않게 잡는다.
 MAX_IMAGE_BYTES = 3_500_000
+# AI 쪽은 한 변이 8000px를 넘는 이미지를 받지 않는다. 세로로 긴 포스터가 이 근처까지 온다.
+MAX_IMAGE_SIDE = 8000
 
 
 def _image_url(detail, index: int) -> str:
@@ -52,6 +55,26 @@ def _detect_format(data: bytes) -> str | None:
     return None
 
 
+def _dimensions(data: bytes) -> tuple[int, int] | None:
+    """PNG·JPEG·GIF의 가로·세로를 헤더에서 읽는다. 읽지 못하면 None."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n") and len(data) >= 24:
+        return struct.unpack(">II", data[16:24])
+    if data.startswith((b"GIF87a", b"GIF89a")) and len(data) >= 10:
+        return struct.unpack("<HH", data[6:10])
+    if data.startswith(b"\xff\xd8"):
+        i = 2
+        while i + 9 <= len(data):
+            if data[i] != 0xFF:
+                i += 1
+                continue
+            marker = data[i + 1]
+            if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+                height, width = struct.unpack(">HH", data[i + 5 : i + 9])
+                return width, height
+            i += 2 + struct.unpack(">H", data[i + 2 : i + 4])[0]
+    return None
+
+
 def get_notice_image(notice_id: str, index: int = 0) -> Image:
     """공지 본문 이미지를 이미지로 돌려준다. notice_id는 search_notices가 돌려준 값을 그대로 넘긴다.
 
@@ -65,6 +88,9 @@ def get_notice_image(notice_id: str, index: int = 0) -> Image:
     fmt = _detect_format(data)
     if fmt is None:
         raise ToolError("이미지 형식을 알 수 없습니다. 원본 이미지 링크를 안내해 주세요.")
+    size = _dimensions(data)
+    if size and max(size) > MAX_IMAGE_SIDE:
+        raise ToolError("이미지가 너무 길어 읽을 수 없습니다. 원본 이미지 링크를 안내해 주세요.")
     return Image(data=data, format=fmt)
 
 
