@@ -15,6 +15,8 @@ EXPECTED_TOOLS = {
     "list_departments",
     "get_academic_calendar",
     "evaluate_eligibility",
+    "get_notice_image",
+    "show_notice_image",
 }
 
 
