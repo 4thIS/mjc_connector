@@ -47,9 +47,10 @@ def test_eligibility_tool_hides_input_values_in_argument_errors():
         async with Client(server.mcp) as client:
             return await client.call_tool(
                 "evaluate_eligibility",
-                {"notice_id": "1:BM1:BD1", "profile": {"department": "비밀학과", "grade": 9, "status": "재학"}, "extraction": {}},
+                # 학년 칸 자체가 잘못된 값이라, 감싸기가 없으면 SDK 오류 문구에 그 값(input_value)이 그대로 나온다.
+                {"notice_id": "1:BM1:BD1", "profile": {"department": "정보통신공학과", "grade": "비밀값", "status": "재학"}, "extraction": {}},
             )
 
     result = asyncio.run(call())
     assert result.is_error
-    assert "비밀학과" not in result.content[0].text
+    assert "비밀값" not in result.content[0].text and "input_value" not in result.content[0].text
