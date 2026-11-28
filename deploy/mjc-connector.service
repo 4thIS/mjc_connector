@@ -13,6 +13,10 @@ Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PORT=8001
 Environment=MJC_CACHE_DIR=/var/cache/mjc
 Environment=MJC_PUBLIC_HOSTS=mjc-mcp.hyeon02.dev
+# 시험 운영(알파·베타) 기간에만 켜는 값은 서버의 이 파일에 적는다. 없으면 기록·설문 안내가 꺼진다.
+#   MJC_USAGE_LOG=/var/cache/mjc/usage.jsonl
+#   MJC_SURVEY_URL=https://...
+EnvironmentFile=-/etc/mjc-connector.env
 # 권한 줄이기: 시스템 파일은 읽기 전용, 쓸 수 있는 곳은 캐시 폴더뿐
 NoNewPrivileges=yes
 ProtectSystem=strict
