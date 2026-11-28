@@ -8,7 +8,14 @@ from mcp.client import Client
 
 from mjc_connector import server
 
-EXPECTED_TOOLS = {"search_notices", "get_notice", "get_library_seats", "list_departments", "evaluate_eligibility"}
+EXPECTED_TOOLS = {
+    "search_notices",
+    "get_notice",
+    "get_library_seats",
+    "list_departments",
+    "get_academic_calendar",
+    "evaluate_eligibility",
+}
 
 
 def test_exports_only_public_tools():
