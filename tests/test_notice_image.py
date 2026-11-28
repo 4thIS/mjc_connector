@@ -124,3 +124,11 @@ def test_rejects_images_longer_than_the_ai_limit(notice):
         notice_image.get_notice_image("1:BM1:BD1")
     notice([SCHOOL_IMG], data=_png(992, 7878))
     assert notice_image.get_notice_image("1:BM1:BD1").data
+
+
+def test_rejects_long_webp_images(notice):
+    # VP8X 머리: 가로·세로는 (값-1)을 3바이트씩 리틀 엔디언으로 담는다
+    webp = b"RIFF" + b"\x00" * 4 + b"WEBP" + b"VP8X" + b"\x00" * 8 + (899).to_bytes(3, "little") + (8999).to_bytes(3, "little")
+    notice([SCHOOL_IMG], data=webp)
+    with pytest.raises(ToolError):
+        notice_image.get_notice_image("1:BM1:BD1")

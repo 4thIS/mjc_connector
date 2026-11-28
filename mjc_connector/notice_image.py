@@ -56,11 +56,21 @@ def _detect_format(data: bytes) -> str | None:
 
 
 def _dimensions(data: bytes) -> tuple[int, int] | None:
-    """PNG·JPEG·GIF의 가로·세로를 헤더에서 읽는다. 읽지 못하면 None."""
+    """PNG·JPEG·GIF·WebP의 가로·세로를 헤더에서 읽는다. 읽지 못하면 None."""
     if data.startswith(b"\x89PNG\r\n\x1a\n") and len(data) >= 24:
         return struct.unpack(">II", data[16:24])
     if data.startswith((b"GIF87a", b"GIF89a")) and len(data) >= 10:
         return struct.unpack("<HH", data[6:10])
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP" and len(data) >= 30:
+        chunk = data[12:16]
+        if chunk == b"VP8X":
+            return 1 + int.from_bytes(data[24:27], "little"), 1 + int.from_bytes(data[27:30], "little")
+        if chunk == b"VP8L":
+            bits = int.from_bytes(data[21:25], "little")
+            return 1 + (bits & 0x3FFF), 1 + ((bits >> 14) & 0x3FFF)
+        if chunk == b"VP8 ":
+            width, height = struct.unpack("<HH", data[26:30])
+            return width & 0x3FFF, height & 0x3FFF
     if data.startswith(b"\xff\xd8"):
         i = 2
         while i + 9 <= len(data):
