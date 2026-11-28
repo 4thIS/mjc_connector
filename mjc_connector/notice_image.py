@@ -4,7 +4,7 @@
 - show_notice_image: 대화 안 화면(MCP App)에 원본 이미지와 원문 링크를 표시한다.
   이미지는 학생 화면이 학교 서버에서 직접 불러오고, 서버는 주소만 넘긴다.
   화면을 띄우지 못하는 앱에서는 결과의 image_url·source_url을 링크로 안내한다.
-- 학교(mjc.ac.kr) https 주소만 허용한다.
+- 학교 이미지 주소(SCHOOL_IMAGE_HOSTS의 https 주소)만 허용한다.
 - 화면 스크립트(MCP Apps 클라이언트)는 외부 CDN 대신 vendor/ext_apps의 파일을 화면에 그대로 넣는다.
 """
 
@@ -24,7 +24,8 @@ from tools import notices
 UI_URI = "ui://mjc/notice-image"
 # 화면이 이미지를 불러올 수 있는 학교 주소. 본문 이미지는 이 두 곳에서 온다(상대 경로는 www로 풀린다).
 SCHOOL_IMAGE_HOSTS = ["https://mjcms.mjc.ac.kr", "https://www.mjc.ac.kr"]
-MAX_IMAGE_BYTES = 4_000_000
+# 이미지는 base64로 바뀌어 약 4/3배가 되므로, AI 쪽 이미지 크기 제한(약 5MB)을 넘지 않게 잡는다.
+MAX_IMAGE_BYTES = 3_500_000
 
 
 def _image_url(detail, index: int) -> str:
@@ -33,8 +34,8 @@ def _image_url(detail, index: int) -> str:
         raise ToolError(f"이 공지에는 {index}번 본문 이미지가 없습니다(이미지 {len(urls)}개).")
     url = urls[index]
     parsed = urlparse(url)
-    host = parsed.hostname or ""
-    if parsed.scheme != "https" or not (host == "mjc.ac.kr" or host.endswith(".mjc.ac.kr")):
+    # 화면(CSP)이 불러올 수 있는 학교 주소와 같은 목록만 허용한다(다른 포트·하위 도메인 거절).
+    if f"{parsed.scheme}://{parsed.netloc}" not in SCHOOL_IMAGE_HOSTS:
         raise ToolError("학교 이미지 주소가 아니라 가져오지 않았습니다.")
     return url
 

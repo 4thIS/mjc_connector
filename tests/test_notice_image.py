@@ -44,7 +44,13 @@ def test_returns_school_image_as_image(notice):
 
 @pytest.mark.parametrize(
     "url",
-    ["http://mjcms.mjc.ac.kr/a.png", "https://evil.example.com/a.png", "https://mjc.ac.kr.evil.com/a.png"],
+    [
+        "http://mjcms.mjc.ac.kr/a.png",
+        "https://evil.example.com/a.png",
+        "https://mjc.ac.kr.evil.com/a.png",
+        "https://cms.mjc.ac.kr/a.png",
+        "https://mjcms.mjc.ac.kr:8443/a.png",
+    ],
 )
 def test_rejects_non_school_image_addresses(notice, url):
     notice([url])
@@ -101,3 +107,8 @@ def test_screen_allows_every_school_image_host():
     resource = next(b.resource for b in notice_image.apps.resources() if str(b.resource.uri) == notice_image.UI_URI)
     domains = resource.meta["ui"]["csp"]["resourceDomains"]
     assert set(domains) == {"https://mjcms.mjc.ac.kr", "https://www.mjc.ac.kr"}
+
+
+def test_www_school_images_are_allowed(notice):
+    notice(["https://www.mjc.ac.kr/upload/x.png"])
+    assert notice_image.show_notice_image("1:BM1:BD1").image_url == "https://www.mjc.ac.kr/upload/x.png"
