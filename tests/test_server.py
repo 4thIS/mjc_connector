@@ -43,8 +43,8 @@ def test_tools_are_instrumented():
     from mjc_connector import usage
 
     for tool in server.mcp._tool_manager.list_tools():
-        assert tool.fn.__wrapped__ is not None, tool.name
-    assert usage.instrument
+        assert getattr(tool.fn, "__wrapped__", None) is not None, tool.name
+    assert usage.instrument is not None
 
 
 def test_public_hosts_are_added_to_local_hosts():
