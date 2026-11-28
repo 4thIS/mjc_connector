@@ -88,3 +88,16 @@ def test_server_exports_image_tools_and_screen():
     names, resources = asyncio.run(check())
     assert {"get_notice_image", "show_notice_image"} <= names
     assert notice_image.UI_URI in resources
+
+
+def test_show_fetches_the_notice_once(monkeypatch):
+    calls = []
+    monkeypatch.setattr(notice_image.notices, "get_notice", lambda notice_id: calls.append(notice_id) or _detail([SCHOOL_IMG]))
+    notice_image.show_notice_image("1:BM1:BD1")
+    assert calls == ["1:BM1:BD1"]
+
+
+def test_screen_allows_every_school_image_host():
+    resource = next(b.resource for b in notice_image.apps.resources() if str(b.resource.uri) == notice_image.UI_URI)
+    domains = resource.meta["ui"]["csp"]["resourceDomains"]
+    assert set(domains) == {"https://mjcms.mjc.ac.kr", "https://www.mjc.ac.kr"}

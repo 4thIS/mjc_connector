@@ -22,12 +22,12 @@ from pydantic import BaseModel, Field
 from tools import notices
 
 UI_URI = "ui://mjc/notice-image"
-SCHOOL_IMAGE_HOST = "https://mjcms.mjc.ac.kr"
+# 화면이 이미지를 불러올 수 있는 학교 주소. 본문 이미지는 이 두 곳에서 온다(상대 경로는 www로 풀린다).
+SCHOOL_IMAGE_HOSTS = ["https://mjcms.mjc.ac.kr", "https://www.mjc.ac.kr"]
 MAX_IMAGE_BYTES = 4_000_000
 
 
-def _image_url(notice_id: str, index: int) -> str:
-    detail = notices.get_notice(notice_id)
+def _image_url(detail, index: int) -> str:
     urls = detail.body_images
     if not 0 <= index < len(urls):
         raise ToolError(f"이 공지에는 {index}번 본문 이미지가 없습니다(이미지 {len(urls)}개).")
@@ -58,7 +58,7 @@ def get_notice_image(notice_id: str, index: int = 0) -> Image:
     이미지에서 읽은 값은 틀릴 수 있으니, 학생에게 전할 때 원본 이미지를 확인하라고 함께 안내한다.
     판정(evaluate_eligibility)에 쓸 때는 from_image를 true로 둔다.
     """
-    data = fetch(_image_url(notice_id, index))
+    data = fetch(_image_url(notices.get_notice(notice_id), index))
     if len(data) > MAX_IMAGE_BYTES:
         raise ToolError("이미지가 너무 커서 가져오지 않았습니다. 원본 이미지 링크를 안내해 주세요.")
     fmt = _detect_format(data)
@@ -80,7 +80,7 @@ def show_notice_image(notice_id: str, index: int = 0) -> NoticeImageView:
     결과의 image_url과 source_url을 링크로 안내한다.
     """
     detail = notices.get_notice(notice_id)
-    return NoticeImageView(title=detail.title, image_url=_image_url(notice_id, index), source_url=detail.source_url)
+    return NoticeImageView(title=detail.title, image_url=_image_url(detail, index), source_url=detail.source_url)
 
 
 _EXPORT_RE = re.compile(r"export\{[^}]*\b(\w+) as App\b[^}]*\};?\s*$")
@@ -153,7 +153,7 @@ apps.add_html_resource(
     UI_URI,
     page_html(),
     title="공지 이미지 화면",
-    csp=ResourceCsp(resource_domains=[SCHOOL_IMAGE_HOST]),
+    csp=ResourceCsp(resource_domains=SCHOOL_IMAGE_HOSTS),
     prefers_border=True,
 )
 
