@@ -200,12 +200,16 @@ _NOT_MAPPED = "대상을 적은 근거는 있지만 값으로 옮기지 못해 �
 
 # 판정 수준에 맞는 답변 표현. 설명이 판정보다 앞서 나가지 않게 한다(명세 5절)
 _GUIDE = {
-    "가능": "해당된다고 안내하되 근거와 기간(무엇의 기간인지 근거 문장으로)을 함께 전한다.",
-    "불가": "해당되지 않거나 기간이 지났다고 안내하고 그 사유를 근거와 함께 전한다. 다음 차수가 있으면 함께 안내한다.",
+    "가능": "해당된다고 안내하되 근거와 기간(무엇의 기간인지 근거 문장으로)을 함께 전한다. 다른 차수가 있으면 함께 안내한다.",
+    "불가": "해당되지 않거나 기간이 지났다고 안내하고 그 사유를 근거와 함께 전한다.",
     "확인 필요": "\"할 수 있다\", \"해당될 것 같다\"처럼 가능을 암시하는 표현을 쓰지 않는다. "
     "무엇이 확인되지 않았는지와 확인할 곳(원문·담당 부서)을 전한다.",
 }
 _GUIDE_ASSUMED = " 대상 일부는 공지에 적혀 있지 않아 규칙으로 추정했으니, 그 점과 reasons의 추정 근거를 함께 말한다."
+_GUIDE_NEXT_ROUND = (
+    " 기간이 지나 불가가 나왔다. 본문에 아직 끝나지 않은 다음 차수(2차 등)가 있으면 그 차수 기간으로 extraction의"
+    " apply_start·apply_end를 고쳐 다시 판정하고, 없으면 기간이 지났다고 전한다."
+)
 _GUIDE_ATTACHMENT = " 첨부 파일은 읽지 않았으니 첨부도 확인하라고 안내한다."
 _GUIDE_IMAGE = " 이미지에서 읽은 내용에 기댄 결과라 확정이 아니므로, 원본 이미지를 직접 확인하라고 안내한다."
 
@@ -393,6 +397,9 @@ def evaluate(
         guide += _GUIDE_ASSUMED
     if verdict == "가능" and confidence == "image_unverified":
         guide += _GUIDE_IMAGE
+    end_passed = any(r.field == "apply_end" and r.result == "mismatch" for r in judged)
+    if verdict == "불가" and end_passed:
+        guide += _GUIDE_NEXT_ROUND
     if has_attachments:
         guide += _GUIDE_ATTACHMENT
     return Verdict(
