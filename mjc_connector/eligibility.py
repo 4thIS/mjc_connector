@@ -81,8 +81,8 @@ class Extraction(BaseModel):
     statuses: NameCondition = Field(
         default_factory=NameCondition, description="대상 재학 상태(재학/휴학/졸업예정)"
     )
-    apply_start: DateCondition = Field(default_factory=DateCondition, description="신청 시작일")
-    apply_end: DateCondition = Field(default_factory=DateCondition, description="신청 마감일(당일 포함)")
+    apply_start: DateCondition = Field(default_factory=DateCondition, description="학생이 할 일(신청·접수·납부·제출·시험 응시 등)의 기간 시작일")
+    apply_end: DateCondition = Field(default_factory=DateCondition, description="학생이 할 일(신청·접수·납부·제출·시험 응시 등)의 기간 마감일(당일 포함). 참여가 자유로운 행사의 날짜는 넣지 않는다")
     other_conditions: list[OtherCondition] = Field(
         default_factory=list,
         description="학년·학과·재학 상태·신청 기간 밖의 자격 조건(나이, 소득, 성적, 이전 수혜, 혼인 등). 없으면 빈 목록",
@@ -200,8 +200,8 @@ _NOT_MAPPED = "대상을 적은 근거는 있지만 값으로 옮기지 못해 �
 
 # 판정 수준에 맞는 답변 표현. 설명이 판정보다 앞서 나가지 않게 한다(명세 5절)
 _GUIDE = {
-    "가능": "신청할 수 있다고 안내하되 근거와 마감일을 함께 전한다.",
-    "불가": "신청할 수 없다고 안내하고 그 사유를 근거와 함께 전한다.",
+    "가능": "해당된다고 안내하되 근거와 기간(무엇의 기간인지 근거 문장으로)을 함께 전한다.",
+    "불가": "해당되지 않거나 기간이 지났다고 안내하고 그 사유를 근거와 함께 전한다. 다음 차수가 있으면 함께 안내한다.",
     "확인 필요": "\"할 수 있다\", \"해당될 것 같다\"처럼 가능을 암시하는 표현을 쓰지 않는다. "
     "무엇이 확인되지 않았는지와 확인할 곳(원문·담당 부서)을 전한다.",
 }
