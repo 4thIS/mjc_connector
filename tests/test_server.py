@@ -45,7 +45,9 @@ def test_binds_only_inside_the_server():
 def test_survey_instructions_only_when_url_is_set():
     assert server.instructions("") is None
     text = server.instructions("https://forms.example/abc")
-    assert "https://forms.example/abc" in text and "한 번만" in text
+    assert "https://forms.example/abc" in text
+    # 사용자가 요청하지 않은 일을 시키는 문구는 AI 앱이 경계하므로 넣지 않는다
+    assert "안내한다" not in text and "한 번만" not in text
 
 
 def test_tools_are_instrumented():
