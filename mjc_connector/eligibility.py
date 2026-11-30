@@ -207,9 +207,9 @@ _GUIDE = {
 }
 _GUIDE_ASSUMED = " 대상 일부는 공지에 적혀 있지 않아 규칙으로 추정했으니, 그 점과 reasons의 추정 근거를 함께 말한다."
 _GUIDE_NEXT_ROUND = (
-    " 기간이 지나 불가가 나왔다. 본문에 다음 차수(2차 등)가 있으면 그 차수가 끝났는지 따지지 말고 그 차수 기간으로"
+    "먼저: 기간이 지나서 나온 결과다. 답하기 전에, 본문에 다음 차수(2차 등)가 있으면 그 차수가 끝났는지 따지지 말고 그 차수 기간으로"
     " extraction의 apply_start·apply_end를 고쳐 다시 판정한다(끝났는지는 이 도구가 가린다). 다음 차수가 없으면"
-    " 기간이 지났다고 전한다."
+    " 기간이 지났다고 전한다. "
 )
 _GUIDE_NOT_YET = " 아직 기간 전이니, 시작일부터 할 수 있다는 점을 함께 전한다."
 _GUIDE_ATTACHMENT = " 첨부 파일은 읽지 않았으니 첨부도 확인하라고 안내한다."
@@ -399,12 +399,13 @@ def evaluate(
         guide += _GUIDE_ASSUMED
     if verdict == "가능" and confidence == "image_unverified":
         guide += _GUIDE_IMAGE
-    # 다음 차수 재판정은 기간 하나 때문에 불가가 났을 때만 안내한다(학년 등이 안 맞으면 차수를 바꿔도 불가다).
-    text_mismatches = {r.field for r in judged if r.result == "mismatch" and r.source == "text_quote"}
-    if verdict == "불가" and text_mismatches == {"apply_end"}:
-        guide += _GUIDE_NEXT_ROUND
+    # 다음 차수 재판정은 맞지 않은 것이 기간 하나뿐일 때만, 답하기 전에 하도록 맨 앞에 안내한다
+    # (학년 등이 안 맞으면 차수를 바꿔도 결과가 같다). 이미지에서 읽은 기간이라 확인 필요가 나온 경우도 포함한다.
+    mismatches = {r.field for r in judged if r.result == "mismatch"}
+    if verdict != "가능" and mismatches == {"apply_end"}:
+        guide = _GUIDE_NEXT_ROUND + guide
     start = next(r for r in reasons if r.field == "apply_start")
-    if verdict == "가능" and start.result == "not_yet":
+    if verdict != "불가" and start.result == "not_yet":
         guide += _GUIDE_NOT_YET
     if has_attachments:
         guide += _GUIDE_ATTACHMENT

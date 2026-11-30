@@ -38,7 +38,7 @@ def evaluate_eligibility(notice_id: str, profile: Profile, extraction: Extractio
        - 학과는 list_departments의 정식 이름으로, 재학 상태는 재학/휴학/졸업예정으로만 쓴다.
        - organizer: 학교가 운영하는 프로그램이면 "school", 외부 기관 프로그램이면 "external", 모르면 null.
        - refers_elsewhere: 대상·조건을 다른 공지나 별도 문서에서 보라고 적혀 있으면 그 문장(quote 또는 from_image).
-       - other_conditions: 학년·학과·재학 상태·신청 기간 밖의 자격 조건(나이, 소득, 성적, 이전 수혜, 혼인,
+       - other_conditions: 학년·학과·재학 상태·기간 밖의 자격 조건(나이, 소득, 성적, 이전 수혜, 혼인,
          거주지 등)을 하나씩 text로 넣고, 근거는 다른 값과 같이 quote 또는 from_image로 단다.
     3. profile에는 학생이 직접 말한 학과(정식 이름)·학년·재학 상태만 넣는다. 묻지 않고 지어내지 않는다.
 
