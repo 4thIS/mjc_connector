@@ -428,3 +428,10 @@ def test_t65c_image_deadline_only_mismatch_also_asks_to_recheck_first():
     v = _run(_extraction(apply_end={"value": "2026-10-19", "from_image": True}))
     assert v.verdict == "확인 필요"
     assert v.answer_guide.startswith("먼저:") and "다음 차수" in v.answer_guide
+
+
+def test_t66b_unsure_before_start_does_not_say_can_do():
+    body = BODY.replace("2026.10.15", "2026.10.25")
+    v = _run(_extraction(apply_start={"value": "2026-10-25", "quote": "2026.10.25"}, grades={"value": [2], "quote": "본문에 없는 문장"}), body=body)
+    assert v.verdict == "확인 필요"
+    assert "기간 시작 전" in v.answer_guide and "시작일부터 할 수 있다" not in v.answer_guide
