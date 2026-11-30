@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.14"
 # MCP 도구는 hackathon_mjc_mcp를 커밋 단위로 고정해 가져온다. 올릴 때는 이 커밋만 바꾼다.
 dependencies = [
-    "hackathon-mjc-mcp @ git+https://github.com/4thIS/hackathon_mjc_mcp@1c2c8aad1dfb65fc6546e793628c4cfd7c3ad886",
+    "hackathon-mjc-mcp @ git+https://github.com/4thIS/hackathon_mjc_mcp@d1ffdc711c4cf8436c063c35794871dc922f874d",
 ]
 
 [project.optional-dependencies]
