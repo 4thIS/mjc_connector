@@ -413,10 +413,10 @@ def evaluate(
         guide = (_GUIDE_NEXT_ROUND if end_reason.source == "text_quote" else _GUIDE_NEXT_ROUND_IMAGE) + guide
     start = next(r for r in reasons if r.field == "apply_start")
     if start.result == "not_yet":
-        if verdict == "가능":
+        if verdict == "가능" and confidence != "image_unverified":
             guide += _GUIDE_NOT_YET
-        elif verdict == "확인 필요":
-            guide += _GUIDE_NOT_YET_UNSURE
+        elif verdict in ("가능", "확인 필요"):
+            guide += _GUIDE_NOT_YET_UNSURE  # 확정이 아닌 결과에는 할 수 있다고 하지 않는다
     if has_attachments:
         guide += _GUIDE_ATTACHMENT
     return Verdict(

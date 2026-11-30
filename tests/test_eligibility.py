@@ -435,3 +435,19 @@ def test_t66b_unsure_before_start_does_not_say_can_do():
     v = _run(_extraction(apply_start={"value": "2026-10-25", "quote": "2026.10.25"}, grades={"value": [2], "quote": "본문에 없는 문장"}), body=body)
     assert v.verdict == "확인 필요"
     assert "기간 시작 전" in v.answer_guide and "시작일부터 할 수 있다" not in v.answer_guide
+
+
+def test_t66c_image_based_possible_before_start_does_not_say_can_do():
+    fields = {
+        name: {"value": spec, "from_image": True}
+        for name, spec in {
+            "grades": [2],
+            "departments": ["정보통신공학과"],
+            "statuses": ["재학"],
+            "apply_start": "2026-10-25",
+            "apply_end": "2026-10-31",
+        }.items()
+    }
+    v = _run(Extraction.model_validate(fields))
+    assert (v.verdict, v.confidence) == ("가능", "image_unverified")
+    assert "기간 시작 전" in v.answer_guide and "시작일부터 할 수 있다" not in v.answer_guide
