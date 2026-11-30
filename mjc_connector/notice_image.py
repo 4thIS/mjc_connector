@@ -8,6 +8,7 @@
 - 화면 스크립트(MCP Apps 클라이언트)는 외부 CDN 대신 vendor/ext_apps의 파일을 화면에 그대로 넣는다.
 """
 
+import html
 import re
 import struct
 from functools import cache
@@ -21,6 +22,8 @@ from mcp.server.mcpserver import Image
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 from tools import notices
+
+from mjc_connector.disclaimer import DISCLAIMER
 
 UI_URI = "ui://mjc/notice-image"
 # 화면이 이미지를 불러올 수 있는 학교 주소. 본문 이미지는 이 두 곳에서 온다(상대 경로는 www로 풀린다).
@@ -141,12 +144,14 @@ _PAGE = """<!DOCTYPE html>
   img { max-width: 100%; height: auto; border-radius: 8px; display: none; }
   #msg { margin: 8px 0; opacity: .85; }
   a { word-break: break-all; }
+  #notice { margin-top: 12px; font-size: 12px; opacity: .7; }
 </style></head>
 <body>
 <div id="title">공지 이미지를 불러오는 중…</div>
 <img id="img" alt="공지 본문 이미지">
 <div id="msg"></div>
 <div id="links"></div>
+<p id="notice">__DISCLAIMER__</p>
 <script>__APP_CLIENT__</script>
 <script>
   const $ = (id) => document.getElementById(id);
@@ -177,7 +182,7 @@ _PAGE = """<!DOCTYPE html>
 
 
 def page_html() -> str:
-    return _PAGE.replace("__APP_CLIENT__", _app_client_script())
+    return _PAGE.replace("__DISCLAIMER__", html.escape(DISCLAIMER)).replace("__APP_CLIENT__", _app_client_script())
 
 
 apps = Apps()

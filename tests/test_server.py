@@ -8,12 +8,11 @@ from mcp.client import Client
 
 from mjc_connector import server
 
+# 도서관 좌석·학사일정은 학교(담당 부서) 허락 전까지 등록하지 않는다.
 EXPECTED_TOOLS = {
     "search_notices",
     "get_notice",
-    "get_library_seats",
     "list_departments",
-    "get_academic_calendar",
     "evaluate_eligibility",
     "get_notice_image",
     "show_notice_image",
@@ -42,8 +41,14 @@ def test_binds_only_inside_the_server():
     assert server.HOST == "127.0.0.1"
 
 
+def test_instructions_always_say_it_is_not_an_official_service():
+    from mjc_connector.disclaimer import DISCLAIMER
+
+    assert DISCLAIMER in server.instructions("") and "AI:ON 2026 출품작" in server.instructions("")
+    assert "forms" not in server.instructions("")
+
+
 def test_survey_instructions_only_when_url_is_set():
-    assert server.instructions("") is None
     text = server.instructions("https://forms.example/abc")
     assert "https://forms.example/abc" in text
     # 사용자가 요청하지 않은 일을 시키는 문구는 AI 앱이 경계하므로 넣지 않는다
@@ -79,3 +84,41 @@ def test_eligibility_tool_hides_input_values_in_argument_errors():
     result = asyncio.run(call())
     assert result.is_error
     assert "비밀값" not in result.content[0].text and "input_value" not in result.content[0].text
+
+
+def test_server_title_and_description_show_the_entry_and_disclaimer():
+    from mjc_connector.disclaimer import DISCLAIMER
+
+    assert server.mcp.title == "MJC 커넥터 (AI:ON 2026 출품작)"
+    assert server.mcp.description == DISCLAIMER
+
+
+def test_every_tool_is_limited_per_call():
+    for tool in server.mcp._tool_manager.list_tools():
+        assert getattr(tool.fn, "_mjc_request_budget", False), tool.name
+
+
+def test_budget_wrapper_blocks_the_third_school_request():
+    from common import limits
+    from mcp.server import MCPServer
+
+    mcp = MCPServer("t")
+
+    @mcp.tool()
+    def greedy() -> int:
+        sent = 0
+        for _ in range(3):
+            limits.acquire()
+            sent += 1
+        return sent
+
+    server.limit_requests_per_call(mcp)
+    limits.reset()
+    try:
+        mcp._tool_manager.get_tool("greedy").fn()
+    except limits.LimitError:
+        pass
+    else:
+        raise AssertionError("세 번째 요청이 막히지 않았다")
+    finally:
+        limits.reset()

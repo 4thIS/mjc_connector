@@ -15,7 +15,10 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field, ValidationError
 
 from common.errors import ToolError
+
 from tools.departments import DEPARTMENTS
+
+from mjc_connector.disclaimer import DISCLAIMER
 
 Status = Literal["재학", "휴학", "졸업예정"]
 STATUSES: frozenset[str] = frozenset(("재학", "휴학", "졸업예정"))
@@ -132,6 +135,7 @@ class Verdict(BaseModel):
         default="none", description="none: 첨부 없음 / not_read: 첨부가 있지만 판정에서 읽지 않음"
     )
     answer_guide: str = Field(default="", description="학생에게 답할 때 지킬 표현 수준")
+    notice: str = Field(default=DISCLAIMER, description="판정 결과와 함께 학생에게 보일 문구(학교 공식 서비스 아님, 최종 확인할 곳)")
 
 
 def parse_profile(raw: dict) -> Profile:
@@ -206,6 +210,7 @@ _GUIDE = {
     "무엇이 확인되지 않았는지와 확인할 곳(원문·담당 부서)을 전한다.",
 }
 _GUIDE_ASSUMED = " 대상 일부는 공지에 적혀 있지 않아 규칙으로 추정했으니, 그 점과 reasons의 추정 근거를 함께 말한다."
+_GUIDE_NOTICE = " 결과와 함께 notice 문구(학교 공식 서비스가 아니며 최종 확인은 공지 원문·담당 부서)를 전한다."
 _GUIDE_ATTACHMENT = " 첨부 파일은 읽지 않았으니 첨부도 확인하라고 안내한다."
 _GUIDE_IMAGE = " 이미지에서 읽은 내용에 기댄 결과라 확정이 아니므로, 원본 이미지를 직접 확인하라고 안내한다."
 
@@ -395,6 +400,7 @@ def evaluate(
         guide += _GUIDE_IMAGE
     if has_attachments:
         guide += _GUIDE_ATTACHMENT
+    guide += _GUIDE_NOTICE
     return Verdict(
         verdict=verdict,
         confidence=confidence,
