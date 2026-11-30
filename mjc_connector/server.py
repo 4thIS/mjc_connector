@@ -37,7 +37,7 @@ LOCAL_ORIGINS = ["http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*"]
 def instructions(survey_url: str | None = None) -> str | None:
     """시험 운영 중이면 설문 주소를 AI에게 알려 둔다(MJC_SURVEY_URL). 없으면 안내문을 두지 않는다.
 
-    AI 앱은 사용자가 요청하지 않은 일을 시키는 서버 문구를 따르지 않고 경계한다(실사용에서 확인).
+    Claude는 사용자가 요청하지 않은 일을 시키는 서버 문구를 따르지 않고 경계했다(실사용 확인).
     그래서 "안내하라"고 시키지 않고, 사용자가 의견·설문을 물을 때 쓸 정보로만 준다.
     """
     url = os.environ.get("MJC_SURVEY_URL", "") if survey_url is None else survey_url
@@ -45,7 +45,7 @@ def instructions(survey_url: str | None = None) -> str | None:
         return None
     return (
         "MJC 커넥터는 명지전문대 학생 대상 시험 운영 중인 서비스다. 사용 의견을 받는 설문 주소는 "
-        f"{url.strip()} 이다. 사용자가 이 서비스에 대한 의견, 불편, 설문을 말하거나 물으면 이 주소를 알려 줄 수 있다."
+        f"{url.strip()} 이다. 사용자가 이 서비스에 의견을 남길 곳이나 설문을 물으면 이 주소를 알려 줄 수 있다."
     )
 
 
