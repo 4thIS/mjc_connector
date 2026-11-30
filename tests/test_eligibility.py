@@ -393,7 +393,7 @@ def test_t23_allowed_list_check_comes_before_quote_check():
 
 
 
-def test_deadline_passed_guide_asks_to_recheck_with_the_next_round():
+def test_t64_deadline_passed_guide_asks_to_recheck_with_the_next_round():
     """차수가 나뉜 공지는 1차를 넣는다. 1차가 지나 불가면 다음 차수로 다시 판정하라고 안내한다(AI는 서버 날짜를 모른다)."""
     body = BODY.replace("2026.10.31", "2026.10.19")
     v = _run(_extraction(apply_end={"value": "2026-10-19", "quote": "2026.10.19"}), body=body)
@@ -401,8 +401,26 @@ def test_deadline_passed_guide_asks_to_recheck_with_the_next_round():
     assert "다음 차수" in v.answer_guide and "다시 판정" in v.answer_guide
 
 
-def test_mismatch_not_about_dates_does_not_ask_for_another_round():
+def test_t65_mismatch_not_about_dates_does_not_ask_for_another_round():
     body = BODY.replace("2학년", "3학년")
     v = _run(_extraction(grades={"value": [3], "quote": "3학년"}), body=body)
     assert v.verdict == "불가"
     assert "다시 판정" not in v.answer_guide
+
+
+
+def test_t65b_deadline_and_grade_both_mismatch_does_not_ask_for_another_round():
+    body = BODY.replace("2학년", "3학년").replace("2026.10.31", "2026.10.19")
+    v = _run(
+        _extraction(grades={"value": [3], "quote": "3학년"}, apply_end={"value": "2026-10-19", "quote": "2026.10.19"}),
+        body=body,
+    )
+    assert v.verdict == "불가"
+    assert "다시 판정" not in v.answer_guide
+
+
+def test_t66_possible_before_start_says_it_has_not_started():
+    body = BODY.replace("2026.10.15", "2026.10.25")
+    v = _run(_extraction(apply_start={"value": "2026-10-25", "quote": "2026.10.25"}), body=body)
+    assert v.verdict == "가능"
+    assert "아직 기간 전" in v.answer_guide
