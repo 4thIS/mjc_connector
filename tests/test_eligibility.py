@@ -453,14 +453,70 @@ def test_t66c_image_based_possible_before_start_does_not_say_can_do():
     assert "기간 시작 전" in v.answer_guide and "시작일부터 할 수 있다" not in v.answer_guide
 
 
-def test_t64b_deadline_passed_with_image_grade_mismatch_still_asks_to_recheck():
-    body = BODY.replace("2026.10.31", "2026.10.19")
-    v = _run(_extraction(apply_end={"value": "2026-10-19", "quote": "2026.10.19"}, grades={"value": [3], "from_image": True}), body=body)
-    assert v.verdict == "불가"
-    assert "다시 판정" in v.answer_guide
-
 
 def test_t66d_start_read_from_image_does_not_say_can_do():
     v = _run(_extraction(apply_start={"value": "2026-10-25", "from_image": True}))
     assert v.verdict == "가능"
     assert "시작일부터 할 수 있다" not in v.answer_guide and "기간 시작 전" in v.answer_guide
+
+
+
+# --- 답변 안내 조건표(판정 명세 5절) 행마다 하나씩 ---
+
+from mjc_connector.eligibility import Reason, answer_guide  # noqa: E402
+
+
+def _r(field, result, source="text_quote"):
+    return Reason(field=field, result=result, source=source, evidence="")
+
+
+def _reasons(**over):
+    base = {
+        "grades": ("match", "text_quote"),
+        "departments": ("match", "text_quote"),
+        "statuses": ("match", "text_quote"),
+        "apply_start": ("match", "text_quote"),
+        "apply_end": ("match", "text_quote"),
+    }
+    base.update(over)
+    return [_r(f, res, src) for f, (res, src) in base.items()]
+
+
+@pytest.mark.parametrize(
+    "verdict, confidence, over, attach, has, lacks",
+    [
+        # 행 1: 마감만 불일치 → 재판정(본문 인용은 단정형, 이미지는 "보인다")
+        ("불가", "verified", {"apply_end": ("mismatch", "text_quote")}, False, ["먼저: 기간이 지나서", "다음 차수"], []),
+        ("확인 필요", "image_unverified", {"apply_end": ("mismatch", "image_read")}, False, ["먼저: 이미지에서 읽은 기간"], []),
+        # 행 1 아님: 다른 필드도 불일치(본문 인용·이미지·추정 모두)
+        ("불가", "verified", {"apply_end": ("mismatch", "text_quote"), "grades": ("mismatch", "text_quote")}, False, [], ["다시 판정"]),
+        ("불가", "verified", {"apply_end": ("mismatch", "text_quote"), "grades": ("mismatch", "image_read")}, False, [], ["다시 판정"]),
+        ("확인 필요", "image_unverified", {"apply_end": ("mismatch", "image_read"), "statuses": ("mismatch", "assumed")}, False, [], ["다시 판정"]),
+        # 행 3: 추정
+        ("가능", "assumed", {"grades": ("match", "assumed")}, False, ["추정"], []),
+        ("불가", "verified", {"grades": ("mismatch", "text_quote"), "statuses": ("match", "assumed")}, False, [], ["추정했으니"]),
+        # 행 4: 이미지에 기댄 가능
+        ("가능", "image_unverified", {"grades": ("match", "image_read")}, False, ["확정이 아니"], []),
+        # 행 5: 기간 전
+        ("가능", "verified", {"apply_start": ("not_yet", "text_quote")}, False, ["시작일부터 할 수 있다"], []),
+        ("가능", "verified", {"apply_start": ("not_yet", "image_read")}, False, ["기간 시작 전"], ["시작일부터 할 수 있다"]),
+        ("가능", "assumed", {"apply_start": ("not_yet", "text_quote"), "grades": ("match", "assumed")}, False, ["기간 시작 전"], ["시작일부터 할 수 있다"]),
+        ("가능", "image_unverified", {"apply_start": ("not_yet", "text_quote"), "grades": ("match", "image_read")}, False, ["기간 시작 전"], ["시작일부터 할 수 있다"]),
+        ("확인 필요", "partial", {"apply_start": ("not_yet", "text_quote"), "grades": ("unknown", "missing")}, False, ["기간 시작 전"], ["시작일부터 할 수 있다"]),
+        # 행 5 아님: 마감이 지났는데 시작일이 아직(날짜 뒤바뀜), 불가
+        ("확인 필요", "image_unverified", {"apply_start": ("not_yet", "image_read"), "apply_end": ("mismatch", "image_read")}, False, ["다음 차수"], ["기간 시작 전"]),
+        ("불가", "verified", {"apply_start": ("not_yet", "text_quote"), "grades": ("mismatch", "text_quote")}, False, [], ["기간 시작 전", "시작일부터"]),
+        # 행 6: 첨부
+        ("가능", "verified", {}, True, ["첨부"], []),
+    ],
+)
+def test_answer_guide_table(verdict, confidence, over, attach, has, lacks):
+    guide = answer_guide(verdict, confidence, _reasons(**over), attach)
+    assert guide.find(_GUIDE_HEAD[verdict]) >= 0
+    for text in has:
+        assert text in guide, text
+    for text in lacks:
+        assert text not in guide, text
+
+
+_GUIDE_HEAD = {"가능": "해당된다고", "불가": "해당되지 않거나", "확인 필요": "가능을 암시하는"}

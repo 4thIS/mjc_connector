@@ -399,29 +399,7 @@ def evaluate(
             d_day=(extraction.apply_end.value - today).days,
         )
 
-    guide = _GUIDE[verdict]
-    if verdict != "불가" and any(r.source == "assumed" for r in judged):
-        guide += _GUIDE_ASSUMED
-    if verdict == "가능" and confidence == "image_unverified":
-        guide += _GUIDE_IMAGE
-    # 다음 차수 재판정은 맞지 않은 것이 기간 하나뿐일 때만, 답하기 전에 하도록 맨 앞에 안내한다
-    # (학년 등이 안 맞으면 차수를 바꿔도 결과가 같다). 이미지에서 읽은 기간이라 확인 필요가 나온 경우도 포함한다.
-    # 불가는 본문 인용 불일치로만 나오므로 그것만 센다. 확인 필요(이미지에서 읽은 마감)는 추정이 아닌 불일치를 센다.
-    if verdict == "불가":
-        mismatches = {r.field for r in judged if r.result == "mismatch" and r.source == "text_quote"}
-    else:
-        mismatches = {r.field for r in judged if r.result == "mismatch" and r.source != "assumed"}
-    if verdict != "가능" and mismatches == {"apply_end"}:
-        end_reason = next(r for r in judged if r.field == "apply_end")
-        guide = (_GUIDE_NEXT_ROUND if end_reason.source == "text_quote" else _GUIDE_NEXT_ROUND_IMAGE) + guide
-    start = next(r for r in reasons if r.field == "apply_start")
-    if start.result == "not_yet":
-        if verdict == "가능" and confidence != "image_unverified" and start.source == "text_quote":
-            guide += _GUIDE_NOT_YET
-        elif verdict in ("가능", "확인 필요"):
-            guide += _GUIDE_NOT_YET_UNSURE  # 확정이 아닌 결과에는 할 수 있다고 하지 않는다
-    if has_attachments:
-        guide += _GUIDE_ATTACHMENT
+    guide = answer_guide(verdict, confidence, reasons, has_attachments)
     return Verdict(
         verdict=verdict,
         confidence=confidence,
@@ -431,3 +409,36 @@ def evaluate(
         attachment_status="not_read" if has_attachments else "none",
         answer_guide=guide,
     )
+
+
+def answer_guide(verdict: str, confidence: str, reasons: list[Reason], has_attachments: bool) -> str:
+    """판정 결과에 붙는 답변 안내를 만든다. 조건표는 판정 명세 5절 "답변 안내 조건표"를 따른다.
+
+    1. 맨 앞(재판정): 판정이 가능이 아니고, 맞지 않은 판정 필드가 마감 하나뿐이면(추정·이미지 불일치도 셈)
+       다음 차수로 다시 판정하라고 한다. 마감 근거가 본문 인용이면 단정형, 아니면 "지난 것으로 보인다".
+    2. 판정별 기본 문장.
+    3. 추정: 불가가 아닌데 추정한 값이 있으면.
+    4. 이미지: 가능인데 이미지에서 읽은 값에 기댔으면(image_unverified).
+    5. 기간 전: 마감이 지나지 않았고 시작일이 아직이면. 가능·verified·시작일 본문 인용일 때만 "할 수 있다",
+       그 밖의 가능·확인 필요에는 "기간 시작 전"만. 불가에는 붙이지 않는다.
+    6. 첨부: 첨부가 있으면.
+    """
+    judged = [r for r in reasons if r.field in _JUDGED]
+    end = next(r for r in reasons if r.field == "apply_end")
+    start = next(r for r in reasons if r.field == "apply_start")
+    mismatched = {r.field for r in judged if r.result == "mismatch"}
+
+    parts = []
+    if verdict != "가능" and mismatched == {"apply_end"}:
+        parts.append(_GUIDE_NEXT_ROUND if end.source == "text_quote" else _GUIDE_NEXT_ROUND_IMAGE)
+    parts.append(_GUIDE[verdict])
+    if verdict != "불가" and any(r.source == "assumed" for r in judged):
+        parts.append(_GUIDE_ASSUMED)
+    if verdict == "가능" and confidence == "image_unverified":
+        parts.append(_GUIDE_IMAGE)
+    if start.result == "not_yet" and end.result != "mismatch" and verdict != "불가":
+        sure = verdict == "가능" and confidence == "verified" and start.source == "text_quote"
+        parts.append(_GUIDE_NOT_YET if sure else _GUIDE_NOT_YET_UNSURE)
+    if has_attachments:
+        parts.append(_GUIDE_ATTACHMENT)
+    return "".join(parts)
