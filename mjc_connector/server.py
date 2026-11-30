@@ -11,7 +11,7 @@
 - MJC_PUBLIC_HOSTS: 터널이 넘기는 공개 주소(쉼표로 여러 개). 이 주소의 Host만 추가로 허용한다
 - MJC_CACHE_DIR: 대체 캐시 폴더(hackathon_mjc_mcp의 common/cache.py)
 - MJC_USAGE_LOG: 시험 운영 기록 파일(mjc_connector/usage.py). 없으면 기록하지 않는다
-- MJC_SURVEY_URL: 시험 운영 설문 주소. 있으면 AI에게 대화 끝에 한 번 안내하게 한다
+- MJC_SURVEY_URL: 시험 운영 설문 주소. 있으면 사용자가 의견·설문을 물을 때 AI가 알려 줄 수 있게 서버 안내문에 넣는다
 """
 
 import logging
@@ -35,13 +35,17 @@ LOCAL_ORIGINS = ["http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*"]
 
 
 def instructions(survey_url: str | None = None) -> str | None:
-    """시험 운영 중이면 AI에게 설문 안내를 맡긴다(MJC_SURVEY_URL). 없으면 안내문을 두지 않는다."""
+    """시험 운영 중이면 설문 주소를 AI에게 알려 둔다(MJC_SURVEY_URL). 없으면 안내문을 두지 않는다.
+
+    Claude는 사용자가 요청하지 않은 일을 시키는 서버 문구를 따르지 않고 경계했다(실사용 확인).
+    그래서 "안내하라"고 시키지 않고, 사용자가 의견·설문을 물을 때 쓸 정보로만 준다.
+    """
     url = os.environ.get("MJC_SURVEY_URL", "") if survey_url is None else survey_url
     if not url.strip():
         return None
     return (
-        "이 서비스는 학생 시험 운영 중이다. 학생과의 대화가 마무리될 때 한 번만, 서비스 개선을 위한 짧은 설문에 "
-        f"참여해 달라고 이 링크를 안내한다: {url.strip()} . 같은 대화에서 여러 번 안내하지 않는다."
+        "MJC 커넥터는 명지전문대 학생 대상 시험 운영 중인 서비스다. 사용 의견을 받는 설문 주소는 "
+        f"{url.strip()} 이다. 사용자가 이 서비스에 의견을 남길 곳이나 설문을 물으면 이 주소를 알려 줄 수 있다."
     )
 
 
