@@ -15,7 +15,6 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field, ValidationError
 
 from common.errors import ToolError
-
 from tools.departments import DEPARTMENTS
 
 from mjc_connector.disclaimer import DISCLAIMER
