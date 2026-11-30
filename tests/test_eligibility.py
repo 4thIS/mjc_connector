@@ -451,3 +451,16 @@ def test_t66c_image_based_possible_before_start_does_not_say_can_do():
     v = _run(Extraction.model_validate(fields))
     assert (v.verdict, v.confidence) == ("가능", "image_unverified")
     assert "기간 시작 전" in v.answer_guide and "시작일부터 할 수 있다" not in v.answer_guide
+
+
+def test_t64b_deadline_passed_with_image_grade_mismatch_still_asks_to_recheck():
+    body = BODY.replace("2026.10.31", "2026.10.19")
+    v = _run(_extraction(apply_end={"value": "2026-10-19", "quote": "2026.10.19"}, grades={"value": [3], "from_image": True}), body=body)
+    assert v.verdict == "불가"
+    assert "다시 판정" in v.answer_guide
+
+
+def test_t66d_start_read_from_image_does_not_say_can_do():
+    v = _run(_extraction(apply_start={"value": "2026-10-25", "from_image": True}))
+    assert v.verdict == "가능"
+    assert "시작일부터 할 수 있다" not in v.answer_guide and "기간 시작 전" in v.answer_guide

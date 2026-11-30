@@ -81,8 +81,8 @@ class Extraction(BaseModel):
     statuses: NameCondition = Field(
         default_factory=NameCondition, description="대상 재학 상태(재학/휴학/졸업예정)"
     )
-    apply_start: DateCondition = Field(default_factory=DateCondition, description="학생이 할 일(신청·접수·납부·제출·시험 응시 등)의 기간 시작일. 참여가 자유로운 행사의 날짜는 넣지 않는다")
-    apply_end: DateCondition = Field(default_factory=DateCondition, description="학생이 할 일(신청·접수·납부·제출·시험 응시 등)의 기간 마감일(당일 포함). 참여가 자유로운 행사의 날짜는 넣지 않는다")
+    apply_start: DateCondition = Field(default_factory=DateCondition, description="학생이 할 일(신청·접수·납부·제출·정정·시험 응시 등)의 기간 시작일. 참여가 자유로운 행사의 날짜는 넣지 않는다")
+    apply_end: DateCondition = Field(default_factory=DateCondition, description="학생이 할 일(신청·접수·납부·제출·정정·시험 응시 등)의 기간 마감일(당일 포함). 참여가 자유로운 행사의 날짜는 넣지 않는다")
     other_conditions: list[OtherCondition] = Field(
         default_factory=list,
         description="학년·학과·재학 상태·기간 밖의 자격 조건(나이, 소득, 성적, 이전 수혜, 혼인 등). 없으면 빈 목록",
@@ -212,8 +212,8 @@ _GUIDE_NEXT_ROUND = (
     " 가린다). 다음 차수가 없으면 기간이 지났다고 전한다. "
 )
 _GUIDE_NEXT_ROUND_IMAGE = (
-    "먼저: 이미지에서 읽은 기간이 지난 것으로 보인다. 답하기 전에, 지금 넣은 차수 다음 차수가 있으면 그 차수 기간으로"
-    " 다시 판정한다. 다음 차수가 없으면 이미지의 날짜를 원본에서 확인하라고 전한다. "
+    "먼저: 이미지에서 읽은 기간이 지난 것으로 보인다. 답하기 전에, 지금 넣은 차수 다음 차수가 있으면 그 차수가 끝났는지"
+    " 따지지 말고 그 차수 기간으로 다시 판정한다(끝났는지는 이 도구가 가린다). 다음 차수가 없으면 이미지의 날짜를 원본에서 확인하라고 전한다. "
 )
 _GUIDE_NOT_YET = " 아직 기간 전이니, 시작일부터 할 수 있다는 점을 함께 전한다."
 _GUIDE_NOT_YET_UNSURE = " 기간 시작 전이라는 점도 전한다(할 수 있다고 말하지 않는다)."
@@ -406,14 +406,17 @@ def evaluate(
         guide += _GUIDE_IMAGE
     # 다음 차수 재판정은 맞지 않은 것이 기간 하나뿐일 때만, 답하기 전에 하도록 맨 앞에 안내한다
     # (학년 등이 안 맞으면 차수를 바꿔도 결과가 같다). 이미지에서 읽은 기간이라 확인 필요가 나온 경우도 포함한다.
-    # 추정으로 맞지 않은 값은 불가를 만들지 않으므로 세지 않는다.
-    mismatches = {r.field for r in judged if r.result == "mismatch" and r.source != "assumed"}
+    # 불가는 본문 인용 불일치로만 나오므로 그것만 센다. 확인 필요(이미지에서 읽은 마감)는 추정이 아닌 불일치를 센다.
+    if verdict == "불가":
+        mismatches = {r.field for r in judged if r.result == "mismatch" and r.source == "text_quote"}
+    else:
+        mismatches = {r.field for r in judged if r.result == "mismatch" and r.source != "assumed"}
     if verdict != "가능" and mismatches == {"apply_end"}:
         end_reason = next(r for r in judged if r.field == "apply_end")
         guide = (_GUIDE_NEXT_ROUND if end_reason.source == "text_quote" else _GUIDE_NEXT_ROUND_IMAGE) + guide
     start = next(r for r in reasons if r.field == "apply_start")
     if start.result == "not_yet":
-        if verdict == "가능" and confidence != "image_unverified":
+        if verdict == "가능" and confidence != "image_unverified" and start.source == "text_quote":
             guide += _GUIDE_NOT_YET
         elif verdict in ("가능", "확인 필요"):
             guide += _GUIDE_NOT_YET_UNSURE  # 확정이 아닌 결과에는 할 수 있다고 하지 않는다
