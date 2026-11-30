@@ -12,7 +12,8 @@
 - MJC_PUBLIC_HOSTS: 터널이 넘기는 공개 주소(쉼표로 여러 개). 이 주소의 Host만 추가로 허용한다
 - MJC_CACHE_DIR: 대체 캐시 폴더(hackathon_mjc_mcp의 common/cache.py)
 - MJC_USAGE_LOG: 시험 운영 기록 파일(mjc_connector/usage.py). 없으면 기록하지 않는다
-- MJC_REQUEST_LOG: 학교 서버 요청 기록 파일(common/limits.py). 시각·성공 여부만 적는다
+- MJC_REQUEST_LOG: 학교 서버 요청 기록 파일(common/limits.py). 시각·성공 여부·실패 종류만 적는다. 하루 상한을
+  재시작 뒤에도 이어 세는 데 쓰므로 서비스 설정(deploy/mjc-connector.service)에서 늘 켠다
 - MJC_SURVEY_URL: 시험 운영 설문 주소. 있으면 사용자가 의견·설문을 물을 때 AI가 알려 줄 수 있게 서버 안내문에 넣는다
 """
 

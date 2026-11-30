@@ -13,6 +13,8 @@ Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PORT=8001
 Environment=MJC_CACHE_DIR=/var/cache/mjc
 Environment=MJC_PUBLIC_HOSTS=mjc-mcp.hyeon02.dev
+# 학교 서버 요청 기록(시각·성공 여부·실패 종류). 하루 상한을 재시작 뒤에도 이어 세고 호출 통계를 내는 데 쓰므로 늘 켠다.
+Environment=MJC_REQUEST_LOG=/var/cache/mjc/requests.jsonl
 # 시험 운영(알파·베타) 기간에만 켜는 값은 서버의 이 파일에 적는다. 없으면 기록·설문 안내가 꺼진다.
 #   MJC_USAGE_LOG=/var/cache/mjc/usage.jsonl
 #   MJC_SURVEY_URL=https://...
