@@ -81,11 +81,11 @@ class Extraction(BaseModel):
     statuses: NameCondition = Field(
         default_factory=NameCondition, description="대상 재학 상태(재학/휴학/졸업예정)"
     )
-    apply_start: DateCondition = Field(default_factory=DateCondition, description="학생이 할 일(신청·접수·납부·제출·시험 응시 등)의 기간 시작일")
+    apply_start: DateCondition = Field(default_factory=DateCondition, description="학생이 할 일(신청·접수·납부·제출·시험 응시 등)의 기간 시작일. 참여가 자유로운 행사의 날짜는 넣지 않는다")
     apply_end: DateCondition = Field(default_factory=DateCondition, description="학생이 할 일(신청·접수·납부·제출·시험 응시 등)의 기간 마감일(당일 포함). 참여가 자유로운 행사의 날짜는 넣지 않는다")
     other_conditions: list[OtherCondition] = Field(
         default_factory=list,
-        description="학년·학과·재학 상태·신청 기간 밖의 자격 조건(나이, 소득, 성적, 이전 수혜, 혼인 등). 없으면 빈 목록",
+        description="학년·학과·재학 상태·기간 밖의 자격 조건(나이, 소득, 성적, 이전 수혜, 혼인 등). 없으면 빈 목록",
     )
     images_checked: bool = Field(
         default=False,
