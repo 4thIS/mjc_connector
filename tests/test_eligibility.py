@@ -698,3 +698,11 @@ def test_year_window_gives_one_year_per_month_day():
     for posted in (date(2026, 1, 10), date(2026, 3, 1), date(2026, 10, 1), date(2026, 12, 20)):
         for month, day in ((1, 5), (3, 31), (8, 1), (12, 1), (12, 24)):
             assert len(body_dates(f"마감 {month}.{day}", posted)) == 1, (posted, month, day)
+
+
+
+@pytest.mark.parametrize("text", ["신청 10.15 - 2. 대상", "10.31.(금) ~ 5. 제출"])
+def test_list_number_after_a_range_mark_is_not_a_range_end(text):
+    # 기간 표시 뒤의 목록 번호를 끝 일로 읽으면 공지에 없는 날짜가 근거로 통과한다
+    found = {d.isoformat() for d in body_dates(text, date(2026, 10, 1))}
+    assert "2026-11-02" not in found and "2026-11-05" not in found
