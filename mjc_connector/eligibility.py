@@ -200,7 +200,7 @@ _RANGE_END_DAY = re.compile(
 
 
 def _with_year(month: int, day: int, posted_on: date | None) -> list[date]:
-    """연도 없는 월·일의 후보. 작성일 120일 전부터 300일 뒤까지에 드는 해를 넣는다.
+    """연도 없는 월·일의 후보. 작성일 120일 전부터 350일 뒤까지에 드는 해를 넣는다.
 
     공지는 대개 앞으로의 기간을 알리므로 뒤쪽 창을 길게, 기간 중·마감 뒤에 올라온 경우를 위해 앞쪽 창을 짧게 둔다.
     해를 넘기는 기간(12월 작성·1월 마감, 1월 작성·12월 시작)도 들어간다. 창 밖의 해는 넣지 않아 틀린 연도는 걸린다.
@@ -213,7 +213,7 @@ def _with_year(month: int, day: int, posted_on: date | None) -> list[date]:
             value = date(year, month, day)
         except ValueError:
             continue
-        if -120 <= (value - posted_on).days <= 300:
+        if -120 <= (value - posted_on).days <= 350:
             out.append(value)
     return out
 
@@ -231,7 +231,7 @@ def body_dates(body: str, posted_on: date | None) -> set[date]:
 
     - 연도가 적힌 날짜는 그 연도로 본다. 두 자리 연도(26.8.12.)는 작성일 앞뒤 1년 안일 때만 연도로 읽는다.
       그 밖이면(10. 31. 18:00, 11.6. 9시처럼 시각이 붙은 경우) 앞의 두 수를 월·일로 읽는다.
-    - 연도가 없으면 작성일 120일 전부터 300일 뒤까지에 드는 해를 후보로 넣는다(_with_year).
+    - 연도가 없으면 작성일 120일 전부터 350일 뒤까지에 드는 해를 후보로 넣는다(_with_year).
       작성일이 없으면 연도 없는 날짜는 넣지 않는다. 있을 수 없는 날짜(13월, 2월 30일)는 버린다.
     """
     found: set[date] = set()
@@ -292,9 +292,10 @@ def body_dates(body: str, posted_on: date | None) -> set[date]:
 def _year_is_consistent(quote: str, value: date, body: str, posted_on: date | None) -> bool:
     """값의 연도가 공지와 어긋나지 않는지 본다(명세 3절 9번 C).
 
-    1. 인용에 이 월·일이 연도와 함께 적혀 있으면, 값의 연도가 그중 하나여야 한다.
-    2. 인용에 연도가 없으면, 본문에서 같은 월·일을 찾아(연도 없는 것은 작성일 기준으로 채움) 다른 연도로만 나오면 어긋난 것이다.
-    3. 본문에서 같은 월·일을 찾지 못하면(추출기가 읽지 못한 표기) 어긋났다고 보지 않는다. 월·일은 B가 이미 확인했다.
+    인용 안의 날짜만 본다(본문 다른 곳에 적힌 지난해 날짜가 끼어들지 않게).
+    1. 인용에 이 월·일이 연도와 함께 적혀 있으면, 값의 연도가 그중 하나여야 한다(작성일 없이도 본다).
+    2. 인용에 연도가 없으면, 작성일 기준 창(_with_year)으로 채운 연도 중 하나여야 한다.
+    3. 인용에서 그 월·일을 뽑지 못하면(추출기가 읽지 못한 표기) 어긋났다고 보지 않는다. 월·일은 B가 이미 확인했다.
     """
     same = lambda found: {d for d in found if (d.month, d.day) == (value.month, value.day)}
     in_quote = same(body_dates(quote, None))  # 작성일 없이 뽑으면 연도가 적힌 날짜만 나온다
@@ -302,8 +303,8 @@ def _year_is_consistent(quote: str, value: date, body: str, posted_on: date | No
         return value in in_quote
     if posted_on is None:
         return True
-    in_body = same(body_dates(body, posted_on))
-    return not in_body or value in in_body
+    resolved = same(body_dates(quote, posted_on))
+    return not resolved or value in resolved
 
 
 def _evidence(condition: _Evidence, source: Source, note: str = "") -> str:
@@ -420,7 +421,10 @@ def _date(name: str, condition: DateCondition, today: date, body: str, posted_on
         )
     # 본문에 있는 인용이라도 그 안에 이 날짜가 없으면 다른 날짜를 근거로 댄 것이다.
     # 이미지에서 읽은 값은 본문 근거가 없으므로 대조하지 않는다.
-    if source == "text_quote" and not _quote_has_date(condition.quote or "", condition.value):
+    quote = condition.quote or ""
+    if source == "text_quote" and not (
+        _quote_has_date(quote, condition.value) or condition.value in body_dates(quote, posted_on)
+    ):
         return Reason(
             field=name,
             result="unknown",
@@ -467,7 +471,7 @@ def evaluate(
 ) -> Verdict:
     """프로필과 추출값으로 공지 해당 여부를 판정한다.
 
-    posted_on(공지 작성일)이 있으면 본문 날짜 후보의 연도 보완에 쓴다(명세 3절 9번 C). 없으면 날짜는 인용 안의 월·일만 본다.
+    posted_on(공지 작성일)이 있으면 인용 안 연도 없는 날짜의 연도 보완에 쓴다(명세 3절 9번 C). 없으면 인용에 적힌 연도만 대조한다.
     """
     # 대상이 첨부나 다른 공지에 있을 수 있으면 추정하지 않는다(명세 3절 11번).
     elsewhere = extraction.refers_elsewhere

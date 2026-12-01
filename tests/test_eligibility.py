@@ -1,6 +1,6 @@
 """판정 함수 테스트. 케이스 번호는 docs/판정_명세.md 7절 표의 번호다.
 
-날짜 교차 검증은 지금 B 방식(T16c)이다. C 방식(T16·T16b)은 dh-11에서 B를 교체하며 추가한다.
+날짜 교차 검증은 B(인용 안의 월·일)와 C(연도 확인)를 함께 쓴다(T16~T16g).
 """
 
 from datetime import date
@@ -669,3 +669,24 @@ def test_t16g_unread_format_does_not_reject_a_quoted_date():
         body, TODAY, posted_on=date(2026, 10, 1),
     )
     assert _reason(v, "apply_start").source == "text_quote"
+
+
+
+def test_t16f2_past_year_elsewhere_in_body_does_not_rescue_a_wrong_year():
+    body = "작년 마감 2025.10.31. 올해 신청 10.31까지. 대상: 전 학과 2학년 재학생."
+    v = evaluate(
+        parse_profile(PROFILE),
+        _extraction(apply_end={"value": "2025-10-31", "quote": "10.31"}, apply_start={"value": None}),
+        body, TODAY, posted_on=date(2026, 10, 1),
+    )
+    assert _reason(v, "apply_end").source == "unverified_quote"
+
+
+def test_t16e_day_only_range_end_is_judged_possible():
+    body = BODY + " 접수기간 : 2027. 1. 12.(월) ~ 23.(금)"
+    v = evaluate(
+        parse_profile(PROFILE),
+        _extraction(apply_end={"value": "2027-01-23", "quote": "2027. 1. 12.(월) ~ 23.(금)"}, apply_start={"value": None}),
+        body, date(2027, 1, 15), posted_on=date(2027, 1, 5),
+    )
+    assert _reason(v, "apply_end").source == "text_quote" and v.verdict == "가능"
