@@ -8,7 +8,7 @@ from mcp.client import Client
 
 from mjc_connector import server
 
-# 도서관 좌석·학사일정은 학교(담당 부서) 허락 전까지 등록하지 않는다.
+# 도서관 좌석은 이용 불가(좌석 시스템 쪽 요청), 학사일정은 담당 부서 허락 전까지 등록하지 않는다.
 EXPECTED_TOOLS = {
     "search_notices",
     "get_notice",
