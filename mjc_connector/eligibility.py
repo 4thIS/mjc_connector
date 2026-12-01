@@ -289,6 +289,23 @@ def body_dates(body: str, posted_on: date | None) -> set[date]:
     return found
 
 
+def _year_is_consistent(quote: str, value: date, body: str, posted_on: date | None) -> bool:
+    """값의 연도가 공지와 어긋나지 않는지 본다(명세 3절 9번 C).
+
+    1. 인용에 이 월·일이 연도와 함께 적혀 있으면, 값의 연도가 그중 하나여야 한다.
+    2. 인용에 연도가 없으면, 본문에서 같은 월·일을 찾아(연도 없는 것은 작성일 기준으로 채움) 다른 연도로만 나오면 어긋난 것이다.
+    3. 본문에서 같은 월·일을 찾지 못하면(추출기가 읽지 못한 표기) 어긋났다고 보지 않는다. 월·일은 B가 이미 확인했다.
+    """
+    same = lambda found: {d for d in found if (d.month, d.day) == (value.month, value.day)}
+    in_quote = same(body_dates(quote, None))  # 작성일 없이 뽑으면 연도가 적힌 날짜만 나온다
+    if in_quote:
+        return value in in_quote
+    if posted_on is None:
+        return True
+    in_body = same(body_dates(body, posted_on))
+    return not in_body or value in in_body
+
+
 def _evidence(condition: _Evidence, source: Source, note: str = "") -> str:
     if source == "text_quote":
         return condition.quote or ""
@@ -410,14 +427,13 @@ def _date(name: str, condition: DateCondition, today: date, body: str, posted_on
             source="unverified_quote",
             evidence="근거 인용에 이 날짜가 들어 있지 않아 판정에 쓰지 않았습니다.",
         )
-    # 본문 날짜 후보와 대조(명세 3절 9번 C). 연도가 없는 날짜는 작성일 기준으로 연도를 채워 비교하므로,
-    # AI가 연도를 잘못 넣은 경우도 여기서 걸린다. 작성일을 모르면 연도를 채울 수 없어 이 대조는 건너뛴다.
-    if source == "text_quote" and posted_on is not None and condition.value not in body_dates(body, posted_on):
+    # 연도 확인(명세 3절 9번 C). 월·일은 위 B가 인용에서 확인했으니, 여기서는 연도만 본다.
+    if source == "text_quote" and not _year_is_consistent(condition.quote or "", condition.value, body, posted_on):
         return Reason(
             field=name,
             result="unknown",
             source="unverified_quote",
-            evidence="본문의 날짜(연도는 공지 작성일 기준으로 보완)와 맞지 않아 판정에 쓰지 않았습니다.",
+            evidence="날짜의 연도가 공지에 적힌 연도(또는 공지 작성일 기준 연도)와 맞지 않아 판정에 쓰지 않았습니다.",
         )
     if name == "apply_start":
         result: Result = "not_yet" if condition.value > today else "match"

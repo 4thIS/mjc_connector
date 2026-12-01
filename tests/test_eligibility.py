@@ -647,3 +647,25 @@ def test_body_dates_hyphen_lists_and_window(text, posted, expected):
 )
 def test_body_dates_lists_hyphen_years_and_wave_dash(text, posted, expected):
     assert {d.isoformat() for d in body_dates(text, posted)} == expected
+
+
+
+def test_t16f_value_year_must_match_the_year_in_the_quote():
+    body = "작년 마감 2025.10.31. 올해 신청 10.31까지. 대상: 전 학과 2학년 재학생."
+    v = evaluate(
+        parse_profile(PROFILE),
+        _extraction(apply_end={"value": "2026-10-31", "quote": "2025.10.31"}, apply_start={"value": None}),
+        body, TODAY, posted_on=date(2026, 10, 1),
+    )
+    assert _reason(v, "apply_end").source == "unverified_quote"
+
+
+def test_t16g_unread_format_does_not_reject_a_quoted_date():
+    # 추출기가 '10. 26. 10. 30.'의 10/26을 못 읽어도, 인용에 월·일이 있으면 걸러내지 않는다
+    body = BODY.replace("2026.10.15", "10. 26. 10. 30.")
+    v = evaluate(
+        parse_profile(PROFILE),
+        _extraction(apply_start={"value": "2026-10-26", "quote": "10. 26."}),
+        body, TODAY, posted_on=date(2026, 10, 1),
+    )
+    assert _reason(v, "apply_start").source == "text_quote"
