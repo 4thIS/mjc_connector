@@ -533,3 +533,54 @@ def test_verdict_carries_the_disclaimer_and_guide_mentions_it():
     v = _run()
     assert v.notice == DISCLAIMER
     assert "notice" in v.answer_guide
+
+
+
+# --- 날짜 교차 검증 C(명세 3절 9번) ---
+
+from mjc_connector.eligibility import body_dates  # noqa: E402
+
+
+def test_t16_value_not_among_body_dates_is_unverified():
+    body = BODY.replace("2026.10.31", "10.31")
+    v = evaluate(parse_profile(PROFILE), _extraction(apply_end={"value": "2026-11-06", "quote": "10.31"}), body, TODAY, posted_on=date(2026, 10, 1))
+    assert _reason(v, "apply_end").source == "unverified_quote"
+    assert v.verdict == "확인 필요"
+
+
+def test_t16b_year_is_filled_from_posted_date():
+    body = BODY.replace("2026.10.31", "10.31")
+    v = evaluate(parse_profile(PROFILE), _extraction(apply_end={"value": "2026-10-31", "quote": "10.31"}), body, TODAY, posted_on=date(2026, 10, 1))
+    assert v.verdict == "가능"
+    # 작성일이 12월이고 날짜가 1월이면 다음 해로 본다
+    assert date(2027, 1, 5) in body_dates("마감 1.5", date(2026, 12, 20))
+
+
+def test_t16d_wrong_year_is_caught():
+    body = BODY.replace("2026.10.31", "10.31")
+    v = evaluate(parse_profile(PROFILE), _extraction(apply_end={"value": "2025-10-31", "quote": "10.31"}), body, TODAY, posted_on=date(2026, 10, 1))
+    assert _reason(v, "apply_end").source == "unverified_quote"
+
+
+def test_t16e_range_end_with_day_only():
+    assert {date(2026, 1, 12), date(2026, 1, 23)} <= body_dates("접수기간 : 2026. 1. 12.(월) ~ 23.(금)", date(2026, 1, 5))
+    assert date(2026, 11, 30) in body_dates("2026. 11. 19.(목) 12:00 ~ 30.(월)", date(2026, 11, 1))
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("2026.9.23.(수)~10.31.(토) 23시", {"2026-09-23", "2026-10-31"}),
+        ("26.8.12.(수) 9시∼9.9.(수) 18시", {"2026-08-12", "2026-09-09"}),
+        ("2026년 5월 20일(수) ~ 5월 29일(금)", {"2026-05-20", "2026-05-29"}),
+        ("문의 02-300-1045", set()),
+        ("13.40 같은 숫자", set()),
+    ],
+)
+def test_body_dates_formats(text, expected):
+    assert {d.isoformat() for d in body_dates(text, date(2026, 1, 5))} == expected
+
+
+def test_without_posted_date_only_the_quote_is_checked():
+    v = _run()  # posted_on 없음: 기존처럼 인용 안의 월·일만 본다
+    assert v.verdict == "가능"

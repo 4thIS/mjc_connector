@@ -180,6 +180,52 @@ def _quote_has_date(quote: str, value: date) -> bool:
     return re.search(pattern, unicodedata.normalize("NFKC", quote)) is not None
 
 
+# 본문의 날짜 표기: 2026.10.15 / 2026. 10. 15. / '26. 9. 1. / 26.8.12. / 2026-10-15 / 2026년 5월 20일 / 10.31 / 10월 31일 / 11/6
+_DATE_IN_TEXT = re.compile(
+    r"(?<![\d.])(?:(\d{4}|'?\d{2})\s*[./년-]\s*)?(\d{1,2})\s*(?:월|[./-])\s*(\d{1,2})(?:\s*일)?(?![\d])"
+)
+
+
+# 기간의 끝을 일만 적은 표기: 2026. 1. 12.(월) ~ 23.(금) → 앞 날짜와 같은 해·같은 달
+_RANGE_END_DAY = re.compile(r"\.?\s*(?:\([^)]*\))?\s*(?:\d{1,2}\s*시\s*|\d{1,2}:\d{2}\s*)?[~∼]\s*(\d{1,2})\s*(?:일|\.(?!\s*\d)|\(|$)")
+
+
+def body_dates(body: str, posted_on: date | None) -> set[date]:
+    """본문에서 날짜 후보를 뽑는다(명세 3절 9번 C).
+
+    연도가 적힌 날짜는 그 연도로, 연도가 없으면 공지 작성일의 연도로 보되 작성일보다 앞서면 다음 해로 본다.
+    작성일이 없으면 연도 없는 날짜는 후보에 넣지 않는다. 있을 수 없는 날짜(13월, 2월 30일)는 버린다.
+    """
+    found: set[date] = set()
+    text = unicodedata.normalize("NFKC", body)
+    for match in _DATE_IN_TEXT.finditer(text):
+        year_text, month, day = match.group(1), int(match.group(2)), int(match.group(3))
+        if year_text:
+            year = int(year_text.lstrip("'"))
+            year = year + 2000 if year < 100 else year
+        elif posted_on is not None:
+            year = posted_on.year
+        else:
+            continue
+        try:
+            value = date(year, month, day)
+        except ValueError:
+            continue
+        if not year_text and posted_on is not None and value < posted_on:
+            try:
+                value = date(year + 1, month, day)
+            except ValueError:
+                continue
+        found.add(value)
+        tail = _RANGE_END_DAY.match(text, match.end())
+        if tail:
+            try:
+                found.add(date(value.year, value.month, int(tail.group(1))))
+            except ValueError:
+                pass
+    return found
+
+
 def _evidence(condition: _Evidence, source: Source, note: str = "") -> str:
     if source == "text_quote":
         return condition.quote or ""
@@ -281,7 +327,7 @@ def _membership(
     )
 
 
-def _date(name: str, condition: DateCondition, today: date, body: str) -> Reason:
+def _date(name: str, condition: DateCondition, today: date, body: str, posted_on: date | None = None) -> Reason:
     if condition.value is None:
         return Reason(field=name, result="unknown", source="missing", evidence="공지에서 찾지 못했습니다.")
     source = _source(condition, body)
@@ -300,6 +346,15 @@ def _date(name: str, condition: DateCondition, today: date, body: str) -> Reason
             result="unknown",
             source="unverified_quote",
             evidence="근거 인용에 이 날짜가 들어 있지 않아 판정에 쓰지 않았습니다.",
+        )
+    # 본문 날짜 후보와 대조(명세 3절 9번 C). 연도가 없는 날짜는 작성일 기준으로 연도를 채워 비교하므로,
+    # AI가 연도를 잘못 넣은 경우도 여기서 걸린다. 작성일을 모르면 연도를 채울 수 없어 이 대조는 건너뛴다.
+    if source == "text_quote" and posted_on is not None and condition.value not in body_dates(body, posted_on):
+        return Reason(
+            field=name,
+            result="unknown",
+            source="unverified_quote",
+            evidence="본문의 날짜(연도는 공지 작성일 기준으로 보완)와 맞지 않아 판정에 쓰지 않았습니다.",
         )
     if name == "apply_start":
         result: Result = "not_yet" if condition.value > today else "match"
@@ -333,7 +388,7 @@ def evaluate(
 ) -> Verdict:
     """프로필과 추출값으로 공지 해당 여부를 판정한다.
 
-    posted_on(공지 작성일)은 날짜 교차 검증에서 연도를 보완할 때 쓸 자리다. 아직 쓰지 않는다.
+    posted_on(공지 작성일)이 있으면 본문 날짜 후보의 연도 보완에 쓴다(명세 3절 9번 C). 없으면 날짜는 인용 안의 월·일만 본다.
     """
     # 대상이 첨부나 다른 공지에 있을 수 있으면 추정하지 않는다(명세 3절 11번).
     elsewhere = extraction.refers_elsewhere
@@ -364,8 +419,8 @@ def evaluate(
             "departments", extraction.departments, profile.department, DEPARTMENT_NAMES, body, assume_departments
         ),
         _membership("statuses", extraction.statuses, profile.status, STATUSES, body, enrolled),
-        _date("apply_start", extraction.apply_start, today, body),
-        _date("apply_end", extraction.apply_end, today, body),
+        _date("apply_start", extraction.apply_start, today, body, posted_on),
+        _date("apply_end", extraction.apply_end, today, body, posted_on),
     ]
     judged = [r for r in reasons if r.field in _JUDGED]
     # 내용 없는 조건(공백)은 학생에게 전할 것이 없으므로 판정에서 뺀다.
