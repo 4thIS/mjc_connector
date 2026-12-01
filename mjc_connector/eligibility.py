@@ -183,25 +183,31 @@ def _quote_has_date(quote: str, value: date) -> bool:
 # 본문의 날짜 표기: 2026.10.15 / 2026. 10. 15. / '26. 9. 1. / 26.8.12. / 2026-10-15 / 2026년 5월 20일 / 10.31 / 10월 31일 / 11/6
 _DATE_IN_TEXT = re.compile(
     r"(?<![\d.])(?:(\d{4}|'?\d{2})\s*[./년-]\s*)?(\d{1,2})\s*(?:월|[./-])\s*(\d{1,2})(?:\s*일)?(?![\d])"
+    r"(?!\s*(?:시|:\d))"  # 10. 26. 9시 → 셋째 수는 시각이지 일이 아니다
     r"(?!\s*(?:이상|이하|미만|초과|점|학점|%|배))"  # 평점 3.5 이상 같은 숫자는 날짜가 아니다
 )
 # 기간의 끝을 일만 적은 표기: 2026. 1. 12.(월) ~ 23.(금) → 앞 날짜와 같은 달(끝 일이 시작 일보다 작으면 다음 달)
 _RANGE_END_DAY = re.compile(
-    r"\.?\s*(?:\([^)]*\))?\s*(?:\d{1,2}\s*시\s*|\d{1,2}:\d{2}\s*)?[~∼]\s*(\d{1,2})\s*(?:일|\.(?!\s*\d)|\(|(?=\s|$))"
+    r"\.?\s*(?:\([^)]*\))?\s*(?:(?:오전|오후)\s*)?(?:\d{1,2}\s*시(?:\s*\d{1,2}\s*분)?\s*|\d{1,2}:\d{2}\s*)?"
+    r"(?:[~∼]|\s[-–]\s)\s*(\d{1,2})\s*(?:일|\.(?!\s*\d)|\(|(?=\s|$))"
 )
 
 
 def _with_year(month: int, day: int, posted_on: date | None) -> list[date]:
-    """연도 없는 월·일의 후보. 작성일 연도와, 작성일보다 앞서면 다음 해도 함께 넣는다(공지가 기간 중이나 뒤에 올라온 경우)."""
+    """연도 없는 월·일의 후보. 작성일 앞뒤 반년(183일) 안에 드는 해를 모두 넣는다.
+
+    공지는 기간 중이나 마감 뒤에 올라오기도 하고(작성일보다 앞선 그해 날짜), 해를 넘겨 다음 해 날짜나(12월 작성, 1월 마감)
+    지난해 날짜를(1월 작성, 12월 시작) 적기도 한다. 반년보다 먼 해는 넣지 않아 AI가 연도를 잘못 넣은 값은 걸린다.
+    """
     if posted_on is None:
         return []
     out = []
-    for year in (posted_on.year, posted_on.year + 1):
+    for year in (posted_on.year - 1, posted_on.year, posted_on.year + 1):
         try:
             value = date(year, month, day)
         except ValueError:
             continue
-        if year == posted_on.year or date(posted_on.year, month, day if day <= 28 else 28) < posted_on:
+        if abs((value - posted_on).days) <= 183:
             out.append(value)
     return out
 
@@ -219,11 +225,12 @@ def body_dates(body: str, posted_on: date | None) -> set[date]:
 
     - 연도가 적힌 날짜는 그 연도로 본다. 두 자리 연도(26.8.12.)는 작성일 앞뒤 1년 안일 때만 연도로 읽는다.
       그 밖이면(10. 31. 18:00, 11.6. 9시처럼 시각이 붙은 경우) 앞의 두 수를 월·일로 읽는다.
-    - 연도가 없으면 작성일 연도로 보고, 작성일보다 앞선 날짜는 다음 해도 함께 후보로 넣는다.
+    - 연도가 없으면 작성일 앞뒤 반년 안에 드는 해를 모두 후보로 넣는다(_with_year).
       작성일이 없으면 연도 없는 날짜는 넣지 않는다. 있을 수 없는 날짜(13월, 2월 30일)는 버린다.
     """
     found: set[date] = set()
     text = unicodedata.normalize("NFKC", body)
+    previous: tuple[int, list[date]] | None = None  # (끝 위치, 날짜들): 기간 앞 날짜의 연도를 이어받는 데 쓴다
     for match in _DATE_IN_TEXT.finditer(text):
         year_text, a, b = match.group(1), int(match.group(2)), int(match.group(3))
         starts: list[date] = []
@@ -243,7 +250,16 @@ def body_dates(body: str, posted_on: date | None) -> set[date]:
                 starts = _with_year(int(year_text), a, posted_on)
         else:
             starts = _with_year(a, b, posted_on)
+            # 2026.9.23.(수) ~ 10.31.: 기간 앞 날짜에 연도가 있으면 같은 해(끝이 앞서면 다음 해)로도 본다
+            if previous and re.fullmatch(r"[\s.()\w:]*[~∼]\s*", text[previous[0]:match.start()]) and len(text[previous[0]:match.start()]) <= 20:
+                for prev in previous[1]:
+                    year = prev.year + (1 if (a, b) < (prev.month, prev.day) else 0)
+                    try:
+                        starts.append(date(year, a, b))
+                    except ValueError:
+                        pass
         found.update(starts)
+        previous = (match.end(), starts)
         tail = _RANGE_END_DAY.match(text, match.end())
         if tail:
             day = int(tail.group(1))

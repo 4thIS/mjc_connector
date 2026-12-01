@@ -585,9 +585,31 @@ def test_t16e_range_end_with_day_only():
     ],
 )
 def test_body_dates_formats(text, expected):
-    assert {d.isoformat() for d in body_dates(text, date(2026, 1, 5))} == expected
+    assert {d.isoformat() for d in body_dates(text, date(2026, 8, 1))} == expected
 
 
 def test_without_posted_date_only_the_quote_is_checked():
     v = _run()  # posted_on 없음: 기존처럼 인용 안의 월·일만 본다
     assert v.verdict == "가능"
+
+
+
+@pytest.mark.parametrize(
+    "text, posted, expected",
+    [
+        ("접수 12. 28.(월) ~ 1. 10.(일)", date(2027, 1, 3), {"2026-12-28", "2027-01-10"}),  # 1월 작성, 지난해 12월 시작
+        ("10. 26. 9시 ~ 30.", date(2026, 10, 20), {"2026-10-26", "2026-10-30"}),
+        ("10. 26. 10:00 ~ 30.(금)", date(2026, 10, 20), {"2026-10-26", "2026-10-30"}),
+        ("접수기간 10월 26일(월) 오전 9시 ~ 30일(금)", date(2026, 10, 20), {"2026-10-26", "2026-10-30"}),
+        ("접수 1. 12. - 23.", date(2027, 1, 5), {"2027-01-12", "2027-01-23"}),
+        ("마감 10.30", date(2026, 10, 30), {"2026-10-30"}),  # 반년보다 먼 해(2027)는 넣지 않음
+    ],
+)
+def test_body_dates_ranges_and_years(text, posted, expected):
+    assert {d.isoformat() for d in body_dates(text, posted)} == expected
+
+
+
+def test_range_end_takes_the_year_of_the_range_start():
+    # 작성일이 멀어도 기간 앞 날짜에 연도가 있으면 끝 날짜도 그 해로 본다
+    assert date(2026, 10, 31) in body_dates("공모기간 : 2026.9.23.(수)~10.31.(토)", date(2026, 3, 2))
