@@ -418,7 +418,8 @@ def evaluate(
 def answer_guide(verdict: str, confidence: str, reasons: list[Reason], has_attachments: bool) -> str:
     """판정 결과에 붙는 답변 안내를 만든다. 조건표는 판정 명세 5절 "답변 안내 조건표"를 따른다.
 
-    1. 맨 앞(재판정): 판정이 가능이 아니고, 맞지 않은 판정 필드가 마감 하나뿐이면(추정·이미지 불일치도 셈)
+    1. 맨 앞(재판정): 판정이 가능이 아니고, 맞지 않은 판정 필드가 마감 하나뿐이면(불가는 본문 인용 불일치만,
+       확인 필요는 출처와 관계없이 셈)
        다음 차수로 다시 판정하라고 한다. 마감 근거가 본문 인용이면 단정형, 아니면 "지난 것으로 보인다".
     2. 판정별 기본 문장.
     3. 추정: 불가가 아닌데 추정한 값이 있으면.
@@ -431,7 +432,12 @@ def answer_guide(verdict: str, confidence: str, reasons: list[Reason], has_attac
     judged = [r for r in reasons if r.field in _JUDGED]
     end = next(r for r in reasons if r.field == "apply_end")
     start = next(r for r in reasons if r.field == "apply_start")
-    mismatched = {r.field for r in judged if r.result == "mismatch"}
+    # 불가는 본문 인용 불일치로만 나오므로, 불가에서는 본문 인용 불일치만 센다(이미지·추정 불일치는 불가를 만들지 않아
+    # 다음 차수로 다시 판정할 이유가 남는다). 확인 필요에서는 출처와 관계없이 센다.
+    if verdict == "불가":
+        mismatched = {r.field for r in judged if r.result == "mismatch" and r.source == "text_quote"}
+    else:
+        mismatched = {r.field for r in judged if r.result == "mismatch"}
 
     parts = []
     if verdict != "가능" and mismatched == {"apply_end"}:

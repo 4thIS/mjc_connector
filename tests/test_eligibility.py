@@ -490,7 +490,9 @@ def _reasons(**over):
         ("확인 필요", "image_unverified", {"apply_end": ("mismatch", "image_read")}, False, ["먼저: 이미지에서 읽은 기간"], []),
         # 행 1 아님: 다른 필드도 불일치(본문 인용·이미지·추정 모두)
         ("불가", "verified", {"apply_end": ("mismatch", "text_quote"), "grades": ("mismatch", "text_quote")}, False, [], ["다시 판정"]),
-        ("불가", "verified", {"apply_end": ("mismatch", "text_quote"), "grades": ("mismatch", "image_read")}, False, [], ["다시 판정"]),
+        # 불가에서 이미지·추정 불일치는 세지 않는다(불가는 마감 하나로 났다)
+        ("불가", "verified", {"apply_end": ("mismatch", "text_quote"), "grades": ("mismatch", "image_read")}, False, ["다시 판정"], []),
+        ("불가", "verified", {"apply_end": ("mismatch", "text_quote"), "statuses": ("mismatch", "assumed")}, False, ["다시 판정"], []),
         ("확인 필요", "image_unverified", {"apply_end": ("mismatch", "image_read"), "statuses": ("mismatch", "assumed")}, False, [], ["다시 판정"]),
         # 행 3: 추정
         ("가능", "assumed", {"grades": ("match", "assumed")}, False, ["추정"], []),
@@ -503,7 +505,7 @@ def _reasons(**over):
         ("가능", "assumed", {"apply_start": ("not_yet", "text_quote"), "grades": ("match", "assumed")}, False, ["기간 시작 전"], ["시작일부터 할 수 있다"]),
         ("가능", "image_unverified", {"apply_start": ("not_yet", "text_quote"), "grades": ("match", "image_read")}, False, ["기간 시작 전"], ["시작일부터 할 수 있다"]),
         ("확인 필요", "partial", {"apply_start": ("not_yet", "text_quote"), "grades": ("unknown", "missing")}, False, ["기간 시작 전"], ["시작일부터 할 수 있다"]),
-        # 행 5 아님: 마감이 지났는데 시작일이 아직(날짜 뒤바뀜), 불가
+        # 행 5 아님: 마감이 지났는데 시작일이 아직(날짜 뒤바뀜) / 불가에는 기간 전 안내 없음
         ("확인 필요", "image_unverified", {"apply_start": ("not_yet", "image_read"), "apply_end": ("mismatch", "image_read")}, False, ["다음 차수"], ["기간 시작 전"]),
         ("불가", "verified", {"apply_start": ("not_yet", "text_quote"), "grades": ("mismatch", "text_quote")}, False, [], ["기간 시작 전", "시작일부터"]),
         # 행 6: 첨부
