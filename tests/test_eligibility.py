@@ -508,6 +508,8 @@ def _reasons(**over):
         ("불가", "verified", {"apply_start": ("not_yet", "text_quote"), "grades": ("mismatch", "text_quote")}, False, [], ["기간 시작 전", "시작일부터"]),
         # 행 6: 첨부
         ("가능", "verified", {}, True, ["첨부"], []),
+        # 행 7: notice는 항상
+        ("불가", "verified", {"grades": ("mismatch", "text_quote")}, False, ["notice"], []),
     ],
 )
 def test_answer_guide_table(verdict, confidence, over, attach, has, lacks):
@@ -520,3 +522,12 @@ def test_answer_guide_table(verdict, confidence, over, attach, has, lacks):
 
 
 _GUIDE_HEAD = {"가능": "해당된다고", "불가": "해당되지 않거나", "확인 필요": "가능을 암시하는"}
+
+
+def test_verdict_carries_the_disclaimer_and_guide_mentions_it():
+    """학교 조건: 판정 결과에 학교 공식 서비스가 아니며 최종 확인은 원문·담당 부서라는 문구를 함께 보인다."""
+    from mjc_connector.disclaimer import DISCLAIMER
+
+    v = _run()
+    assert v.notice == DISCLAIMER
+    assert "notice" in v.answer_guide

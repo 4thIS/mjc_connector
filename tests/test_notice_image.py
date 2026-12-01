@@ -132,3 +132,9 @@ def test_rejects_long_webp_images(notice):
     notice([SCHOOL_IMG], data=webp)
     with pytest.raises(ToolError):
         notice_image.get_notice_image("1:BM1:BD1")
+
+
+def test_screen_shows_that_it_is_not_an_official_service():
+    from mjc_connector.disclaimer import DISCLAIMER
+
+    assert DISCLAIMER in notice_image.page_html()

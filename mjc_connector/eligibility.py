@@ -17,6 +17,8 @@ from pydantic import BaseModel, Field, ValidationError
 from common.errors import ToolError
 from tools.departments import DEPARTMENTS
 
+from mjc_connector.disclaimer import DISCLAIMER
+
 Status = Literal["재학", "휴학", "졸업예정"]
 STATUSES: frozenset[str] = frozenset(("재학", "휴학", "졸업예정"))
 DEPARTMENT_NAMES: frozenset[str] = frozenset(DEPARTMENTS.values())
@@ -132,6 +134,7 @@ class Verdict(BaseModel):
         default="none", description="none: 첨부 없음 / not_read: 첨부가 있지만 판정에서 읽지 않음"
     )
     answer_guide: str = Field(default="", description="학생에게 답할 때 지킬 표현 수준")
+    notice: str = Field(default=DISCLAIMER, description="판정 결과와 함께 학생에게 보일 문구(학교 공식 서비스 아님, 최종 확인할 곳)")
 
 
 def parse_profile(raw: dict) -> Profile:
@@ -217,6 +220,7 @@ _GUIDE_NEXT_ROUND_IMAGE = (
 )
 _GUIDE_NOT_YET = " 아직 기간 전이니, 시작일부터 할 수 있다는 점을 함께 전한다."
 _GUIDE_NOT_YET_UNSURE = " 기간 시작 전이라는 점도 전한다(할 수 있다고 말하지 않는다)."
+_GUIDE_NOTICE = " 결과와 함께 notice 문구(학교 공식 서비스가 아니며 최종 확인은 공지 원문·담당 부서)를 전한다."
 _GUIDE_ATTACHMENT = " 첨부 파일은 읽지 않았으니 첨부도 확인하라고 안내한다."
 _GUIDE_IMAGE = " 이미지에서 읽은 내용에 기댄 결과라 확정이 아니므로, 원본 이미지를 직접 확인하라고 안내한다."
 
@@ -422,6 +426,7 @@ def answer_guide(verdict: str, confidence: str, reasons: list[Reason], has_attac
     5. 기간 전: 마감이 지나지 않았고 시작일이 아직이면. 가능·verified·시작일 본문 인용일 때만 "할 수 있다",
        그 밖의 가능·확인 필요에는 "기간 시작 전"만. 불가에는 붙이지 않는다.
     6. 첨부: 첨부가 있으면.
+    7. notice: 항상(학교 공식 서비스 아님, 최종 확인은 원문·담당 부서).
     """
     judged = [r for r in reasons if r.field in _JUDGED]
     end = next(r for r in reasons if r.field == "apply_end")
@@ -441,4 +446,5 @@ def answer_guide(verdict: str, confidence: str, reasons: list[Reason], has_attac
         parts.append(_GUIDE_NOT_YET if sure else _GUIDE_NOT_YET_UNSURE)
     if has_attachments:
         parts.append(_GUIDE_ATTACHMENT)
+    parts.append(_GUIDE_NOTICE)
     return "".join(parts)
