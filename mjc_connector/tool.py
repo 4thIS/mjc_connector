@@ -17,7 +17,12 @@ def evaluate_eligibility(notice_id: str, profile: Profile, extraction: Extractio
 
     쓰는 순서:
     1. get_notice로 공지를 읽는다. 본문이 이미지인 공지는 이미지에서 읽은 값을 쓴다.
-    2. 공지에서 대상 학년·학과·재학 상태와 신청 시작·마감일을 찾아 extraction에 넣는다.
+    2. 공지에서 대상 학년·학과·재학 상태와 기간(시작·마감일)을 찾아 extraction에 넣는다.
+       - 기간은 신청만이 아니라 정해진 기간 안에 학생이 해야 하는 일(신청·접수·납부·제출·정정·시험 응시 등)의 기간이다.
+         여럿이면 공지 제목이 안내하는 일의 기간을 쓰고, 참여가 자유로운 행사가 열리는 날짜는 넣지 않는다.
+         1차·2차처럼 차수로 나뉘면 1차 기간을 넣는다. 결과의 answer_guide가 다음 차수로 다시 판정하라고 하면
+         그 차수 기간으로 extraction을 고쳐 다시 부른다. 나머지 차수와, 학생이 그 기간에 할 수 없다고 할 때의
+         다음 차수는 답변에서 안내한다.
        - 각 값의 근거가 되는 본문 문장을 quote에 **원문 그대로** 옮겨 적는다. 바꿔 쓰면 근거로 인정되지 않는다.
        - 날짜의 quote에는 그 날짜(월·일)가 적힌 부분을 넣는다. 다른 날짜가 적힌 문장은 근거로 인정되지 않는다.
        - 이미지에서 읽은 값이면 quote 대신 from_image를 true로 둔다.
@@ -33,7 +38,7 @@ def evaluate_eligibility(notice_id: str, profile: Profile, extraction: Extractio
        - 학과는 list_departments의 정식 이름으로, 재학 상태는 재학/휴학/졸업예정으로만 쓴다.
        - organizer: 학교가 운영하는 프로그램이면 "school", 외부 기관 프로그램이면 "external", 모르면 null.
        - refers_elsewhere: 대상·조건을 다른 공지나 별도 문서에서 보라고 적혀 있으면 그 문장(quote 또는 from_image).
-       - other_conditions: 학년·학과·재학 상태·신청 기간 밖의 자격 조건(나이, 소득, 성적, 이전 수혜, 혼인,
+       - other_conditions: 학년·학과·재학 상태·기간 밖의 자격 조건(나이, 소득, 성적, 이전 수혜, 혼인,
          거주지 등)을 하나씩 text로 넣고, 근거는 다른 값과 같이 quote 또는 from_image로 단다.
     3. profile에는 학생이 직접 말한 학과(정식 이름)·학년·재학 상태만 넣는다. 묻지 않고 지어내지 않는다.
 

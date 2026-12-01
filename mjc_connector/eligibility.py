@@ -83,11 +83,11 @@ class Extraction(BaseModel):
     statuses: NameCondition = Field(
         default_factory=NameCondition, description="대상 재학 상태(재학/휴학/졸업예정)"
     )
-    apply_start: DateCondition = Field(default_factory=DateCondition, description="신청 시작일")
-    apply_end: DateCondition = Field(default_factory=DateCondition, description="신청 마감일(당일 포함)")
+    apply_start: DateCondition = Field(default_factory=DateCondition, description="학생이 할 일(신청·접수·납부·제출·정정·시험 응시 등)의 기간 시작일. 참여가 자유로운 행사의 날짜는 넣지 않는다")
+    apply_end: DateCondition = Field(default_factory=DateCondition, description="학생이 할 일(신청·접수·납부·제출·정정·시험 응시 등)의 기간 마감일(당일 포함). 참여가 자유로운 행사의 날짜는 넣지 않는다")
     other_conditions: list[OtherCondition] = Field(
         default_factory=list,
-        description="학년·학과·재학 상태·신청 기간 밖의 자격 조건(나이, 소득, 성적, 이전 수혜, 혼인 등). 없으면 빈 목록",
+        description="학년·학과·재학 상태·기간 밖의 자격 조건(나이, 소득, 성적, 이전 수혜, 혼인 등). 없으면 빈 목록",
     )
     images_checked: bool = Field(
         default=False,
@@ -203,12 +203,23 @@ _NOT_MAPPED = "대상을 적은 근거는 있지만 값으로 옮기지 못해 �
 
 # 판정 수준에 맞는 답변 표현. 설명이 판정보다 앞서 나가지 않게 한다(명세 5절)
 _GUIDE = {
-    "가능": "신청할 수 있다고 안내하되 근거와 마감일을 함께 전한다.",
-    "불가": "신청할 수 없다고 안내하고 그 사유를 근거와 함께 전한다.",
+    "가능": "해당된다고 안내하되 근거와 기간(무엇의 기간인지 근거 문장으로)을 함께 전한다. 다른 차수가 있으면 함께 안내한다.",
+    "불가": "해당되지 않거나 기간이 지났다고 안내하고 그 사유를 근거와 함께 전한다.",
     "확인 필요": "\"할 수 있다\", \"해당될 것 같다\"처럼 가능을 암시하는 표현을 쓰지 않는다. "
     "무엇이 확인되지 않았는지와 확인할 곳(원문·담당 부서)을 전한다.",
 }
 _GUIDE_ASSUMED = " 대상 일부는 공지에 적혀 있지 않아 규칙으로 추정했으니, 그 점과 reasons의 추정 근거를 함께 말한다."
+_GUIDE_NEXT_ROUND = (
+    "먼저: 기간이 지나서 나온 결과다. 답하기 전에, 본문에 지금 넣은 차수 다음 차수가 있으면 그 차수가 끝났는지"
+    " 따지지 말고 그 차수 기간으로 extraction의 apply_start·apply_end를 고쳐 다시 판정한다(끝났는지는 이 도구가"
+    " 가린다). 다음 차수가 없으면 기간이 지났다고 전한다. "
+)
+_GUIDE_NEXT_ROUND_IMAGE = (
+    "먼저: 이미지에서 읽은 기간이 지난 것으로 보인다. 답하기 전에, 지금 넣은 차수 다음 차수가 있으면 그 차수가 끝났는지"
+    " 따지지 말고 그 차수 기간으로 다시 판정한다(끝났는지는 이 도구가 가린다). 다음 차수가 없으면 이미지의 날짜를 원본에서 확인하라고 전한다. "
+)
+_GUIDE_NOT_YET = " 아직 기간 전이니, 시작일부터 할 수 있다는 점을 함께 전한다."
+_GUIDE_NOT_YET_UNSURE = " 기간 시작 전이라는 점도 전한다(할 수 있다고 말하지 않는다)."
 _GUIDE_NOTICE = " 결과와 함께 notice 문구(학교 공식 서비스가 아니며 최종 확인은 공지 원문·담당 부서)를 전한다."
 _GUIDE_ATTACHMENT = " 첨부 파일은 읽지 않았으니 첨부도 확인하라고 안내한다."
 _GUIDE_IMAGE = " 이미지에서 읽은 내용에 기댄 결과라 확정이 아니므로, 원본 이미지를 직접 확인하라고 안내한다."
@@ -306,7 +317,7 @@ def _other_condition(condition: OtherCondition, body: str) -> OtherConditionResu
     return OtherConditionResult(text=condition.text, source=source, evidence=_evidence(condition, source, note))
 
 
-# 판정에 쓰는 필드. apply_start는 "아직 신청 전" 안내에만 쓴다(명세 4절).
+# 판정에 쓰는 필드. apply_start는 "아직 기간 전" 안내에만 쓴다(명세 4절).
 _JUDGED = ("grades", "departments", "statuses", "apply_end")
 
 
@@ -392,14 +403,7 @@ def evaluate(
             d_day=(extraction.apply_end.value - today).days,
         )
 
-    guide = _GUIDE[verdict]
-    if verdict != "불가" and any(r.source == "assumed" for r in judged):
-        guide += _GUIDE_ASSUMED
-    if verdict == "가능" and confidence == "image_unverified":
-        guide += _GUIDE_IMAGE
-    if has_attachments:
-        guide += _GUIDE_ATTACHMENT
-    guide += _GUIDE_NOTICE
+    guide = answer_guide(verdict, confidence, reasons, has_attachments)
     return Verdict(
         verdict=verdict,
         confidence=confidence,
@@ -409,3 +413,44 @@ def evaluate(
         attachment_status="not_read" if has_attachments else "none",
         answer_guide=guide,
     )
+
+
+def answer_guide(verdict: str, confidence: str, reasons: list[Reason], has_attachments: bool) -> str:
+    """판정 결과에 붙는 답변 안내를 만든다. 조건표는 판정 명세 5절 "답변 안내 조건표"를 따른다.
+
+    1. 맨 앞(재판정): 판정이 가능이 아니고, 맞지 않은 판정 필드가 마감 하나뿐이면(불가는 본문 인용 불일치만,
+       확인 필요는 출처와 관계없이 셈)
+       다음 차수로 다시 판정하라고 한다. 마감 근거가 본문 인용이면 단정형, 아니면 "지난 것으로 보인다".
+    2. 판정별 기본 문장.
+    3. 추정: 불가가 아닌데 추정한 값이 있으면.
+    4. 이미지: 가능인데 이미지에서 읽은 값에 기댔으면(image_unverified).
+    5. 기간 전: 마감이 지나지 않았고 시작일이 아직이면. 가능·verified·시작일 본문 인용일 때만 "할 수 있다",
+       그 밖의 가능·확인 필요에는 "기간 시작 전"만. 불가에는 붙이지 않는다.
+    6. 첨부: 첨부가 있으면.
+    7. notice: 항상(학교 공식 서비스 아님, 최종 확인은 원문·담당 부서).
+    """
+    judged = [r for r in reasons if r.field in _JUDGED]
+    end = next(r for r in reasons if r.field == "apply_end")
+    start = next(r for r in reasons if r.field == "apply_start")
+    # 불가는 본문 인용 불일치로만 나오므로, 불가에서는 본문 인용 불일치만 센다(이미지·추정 불일치는 불가를 만들지 않아
+    # 다음 차수로 다시 판정할 이유가 남는다). 확인 필요에서는 출처와 관계없이 센다.
+    if verdict == "불가":
+        mismatched = {r.field for r in judged if r.result == "mismatch" and r.source == "text_quote"}
+    else:
+        mismatched = {r.field for r in judged if r.result == "mismatch"}
+
+    parts = []
+    if verdict != "가능" and mismatched == {"apply_end"}:
+        parts.append(_GUIDE_NEXT_ROUND if end.source == "text_quote" else _GUIDE_NEXT_ROUND_IMAGE)
+    parts.append(_GUIDE[verdict])
+    if verdict != "불가" and any(r.source == "assumed" for r in judged):
+        parts.append(_GUIDE_ASSUMED)
+    if verdict == "가능" and confidence == "image_unverified":
+        parts.append(_GUIDE_IMAGE)
+    if start.result == "not_yet" and end.result != "mismatch" and verdict != "불가":
+        sure = verdict == "가능" and confidence == "verified" and start.source == "text_quote"
+        parts.append(_GUIDE_NOT_YET if sure else _GUIDE_NOT_YET_UNSURE)
+    if has_attachments:
+        parts.append(_GUIDE_ATTACHMENT)
+    parts.append(_GUIDE_NOTICE)
+    return "".join(parts)
