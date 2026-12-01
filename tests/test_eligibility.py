@@ -390,3 +390,12 @@ def test_t23_allowed_list_check_comes_before_quote_check():
     v = _run(_extraction(statuses={"value": ["복학생"], "quote": "본문에 없는 인용"}))
     r = _reason(v, "statuses")
     assert (r.result, r.source) == ("unknown", "unrecognized_value")
+
+
+def test_verdict_carries_the_disclaimer_and_guide_mentions_it():
+    """학교 조건: 판정 결과에 학교 공식 서비스가 아니며 최종 확인은 원문·담당 부서라는 문구를 함께 보인다."""
+    from mjc_connector.disclaimer import DISCLAIMER
+
+    v = _run()
+    assert v.notice == DISCLAIMER
+    assert "notice" in v.answer_guide
