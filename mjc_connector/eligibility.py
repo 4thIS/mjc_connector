@@ -182,22 +182,28 @@ def _quote_has_date(quote: str, value: date) -> bool:
 
 # 본문의 날짜 표기: 2026.10.15 / 2026. 10. 15. / '26. 9. 1. / 26.8.12. / 2026-10-15 / 2026년 5월 20일 / 10.31 / 10월 31일 / 11/6
 _DATE_IN_TEXT = re.compile(
-    r"(?<![\d.])(?:(\d{4}|'?\d{2})\s*[./년-]\s*)?(\d{1,2})\s*(?:월|[./-])\s*(\d{1,2})(?:\s*일)?(?![\d])"
+    r"(?<![\d.:])"
+    r"(?:"
+    r"(\d{4})\s*[./년-]\s*(\d{1,2})\s*(?:월|[./-])"  # 네 자리 연도: 2026.10.15 / 2026-10-15 / 2026년 10월
+    r"|(?:('?\d{2})\s*[./년]\s*)?(\d{1,2})\s*(?:월|[./])"  # 두 자리 연도이거나 연도 없음. 하이픈은 기간 구분이라 받지 않는다
+    r")"
+    r"\s*(\d{1,2})(?:\s*일)?(?![\d])"
+    r"(?!\.\s*\d{1,2}(?:\s*[.(일]|\s|$))"  # 1. 10.31 / 2. 11. 6.(목): 뒤에 월·일이 이어지면 앞 수는 목록 번호다
     r"(?!\s*(?:시|:\d))"  # 10. 26. 9시 → 셋째 수는 시각이지 일이 아니다
     r"(?!\s*(?:이상|이하|미만|초과|점|학점|%|배))"  # 평점 3.5 이상 같은 숫자는 날짜가 아니다
 )
 # 기간의 끝을 일만 적은 표기: 2026. 1. 12.(월) ~ 23.(금) → 앞 날짜와 같은 달(끝 일이 시작 일보다 작으면 다음 달)
 _RANGE_END_DAY = re.compile(
     r"\.?\s*(?:\([^)]*\))?\s*(?:(?:오전|오후)\s*)?(?:\d{1,2}\s*시(?:\s*\d{1,2}\s*분)?\s*|\d{1,2}:\d{2}\s*)?"
-    r"(?:[~∼]|\s[-–]\s)\s*(\d{1,2})\s*(?:일|\.(?!\s*\d)|\(|(?=\s|$))"
+    r"(?:[~∼]|\s*[-–]\s*)\s*(\d{1,2})(?!\d)\s*(?:일|\.(?!\s*\d)|\(|(?=\s|$))"
 )
 
 
 def _with_year(month: int, day: int, posted_on: date | None) -> list[date]:
-    """연도 없는 월·일의 후보. 작성일 앞뒤 반년(183일) 안에 드는 해를 모두 넣는다.
+    """연도 없는 월·일의 후보. 작성일 120일 전부터 300일 뒤까지에 드는 해를 넣는다.
 
-    공지는 기간 중이나 마감 뒤에 올라오기도 하고(작성일보다 앞선 그해 날짜), 해를 넘겨 다음 해 날짜나(12월 작성, 1월 마감)
-    지난해 날짜를(1월 작성, 12월 시작) 적기도 한다. 반년보다 먼 해는 넣지 않아 AI가 연도를 잘못 넣은 값은 걸린다.
+    공지는 대개 앞으로의 기간을 알리므로 뒤쪽 창을 길게, 기간 중·마감 뒤에 올라온 경우를 위해 앞쪽 창을 짧게 둔다.
+    해를 넘기는 기간(12월 작성·1월 마감, 1월 작성·12월 시작)도 들어간다. 창 밖의 해는 넣지 않아 틀린 연도는 걸린다.
     """
     if posted_on is None:
         return []
@@ -207,7 +213,7 @@ def _with_year(month: int, day: int, posted_on: date | None) -> list[date]:
             value = date(year, month, day)
         except ValueError:
             continue
-        if abs((value - posted_on).days) <= 183:
+        if -120 <= (value - posted_on).days <= 300:
             out.append(value)
     return out
 
@@ -232,7 +238,8 @@ def body_dates(body: str, posted_on: date | None) -> set[date]:
     text = unicodedata.normalize("NFKC", body)
     previous: tuple[int, list[date]] | None = None  # (끝 위치, 날짜들): 기간 앞 날짜의 연도를 이어받는 데 쓴다
     for match in _DATE_IN_TEXT.finditer(text):
-        year_text, a, b = match.group(1), int(match.group(2)), int(match.group(3))
+        year_text = match.group(1) or match.group(3)
+        a, b = int(match.group(2) or match.group(4)), int(match.group(5))
         starts: list[date] = []
         if year_text and (len(year_text) == 4 or year_text.startswith("'")):
             try:

@@ -613,3 +613,21 @@ def test_body_dates_ranges_and_years(text, posted, expected):
 def test_range_end_takes_the_year_of_the_range_start():
     # 작성일이 멀어도 기간 앞 날짜에 연도가 있으면 끝 날짜도 그 해로 본다
     assert date(2026, 10, 31) in body_dates("공모기간 : 2026.9.23.(수)~10.31.(토)", date(2026, 3, 2))
+
+
+
+@pytest.mark.parametrize(
+    "text, posted, expected",
+    [
+        ("10.26-10.30", date(2026, 10, 1), {"2026-10-26", "2026-10-30"}),
+        ("10/26-10/30", date(2026, 10, 1), {"2026-10-26", "2026-10-30"}),
+        ("11.6.(금) 18:00 - 11.10", date(2026, 10, 1), {"2026-11-06", "2026-11-10"}),
+        ("10.26-30", date(2026, 10, 1), {"2026-10-26", "2026-10-30"}),
+        ("1. 10.31 마감", date(2026, 10, 1), {"2026-10-31"}),
+        ("2. 11. 6.(목)까지 제출", date(2026, 10, 1), {"2026-11-06"}),
+        ("마감 10.31", date(2026, 4, 30), {"2026-10-31"}),  # 반년쯤 뒤 마감: 맞는 해만, 지난해는 넣지 않음
+        ("문의 02-300-1045", date(2026, 10, 1), set()),
+    ],
+)
+def test_body_dates_hyphen_lists_and_window(text, posted, expected):
+    assert {d.isoformat() for d in body_dates(text, posted)} == expected
