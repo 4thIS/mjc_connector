@@ -602,7 +602,7 @@ def test_without_posted_date_only_the_quote_is_checked():
         ("10. 26. 10:00 ~ 30.(금)", date(2026, 10, 20), {"2026-10-26", "2026-10-30"}),
         ("접수기간 10월 26일(월) 오전 9시 ~ 30일(금)", date(2026, 10, 20), {"2026-10-26", "2026-10-30"}),
         ("접수 1. 12. - 23.", date(2027, 1, 5), {"2027-01-12", "2027-01-23"}),
-        ("마감 10.30", date(2026, 10, 30), {"2026-10-30"}),  # 반년보다 먼 해(2027)는 넣지 않음
+        ("마감 10.30", date(2026, 10, 30), {"2026-10-30"}),  # 300일 창 밖의 해(2027)는 넣지 않음
     ],
 )
 def test_body_dates_ranges_and_years(text, posted, expected):
@@ -630,4 +630,20 @@ def test_range_end_takes_the_year_of_the_range_start():
     ],
 )
 def test_body_dates_hyphen_lists_and_window(text, posted, expected):
+    assert {d.isoformat() for d in body_dates(text, posted)} == expected
+
+
+
+@pytest.mark.parametrize(
+    "text, posted, expected",
+    [
+        ("1. 신청기간: 2026.10.31." + chr(10) + "2. 제출서류", date(2026, 3, 1), {"2026-10-31"}),  # 다음 목록 번호에 막히지 않음
+        ("A 2026.10.31. 2. B", date(2026, 3, 1), {"2026-10-31"}),
+        ("2026.10.1.~2026.10.31." + chr(10) + "3. 대상", date(2026, 9, 1), {"2026-10-01", "2026-10-31"}),
+        ("2026.6.1. - 7.15.", date(2026, 11, 20), {"2026-06-01", "2026-07-15"}),  # 하이픈 기간도 연도를 이어받음
+        ("2026. 1. 12.(월) 〜 23.(금)", date(2026, 1, 5), {"2026-01-12", "2026-01-23"}),
+        ("10.26 ~ 3 명", date(2026, 10, 1), {"2026-10-26"}),  # 맨 숫자는 기간 끝으로 보지 않음
+    ],
+)
+def test_body_dates_lists_hyphen_years_and_wave_dash(text, posted, expected):
     assert {d.isoformat() for d in body_dates(text, posted)} == expected

@@ -171,7 +171,7 @@ def _source(condition: _Evidence, body: str) -> Source:
 
 
 def _quote_has_date(quote: str, value: date) -> bool:
-    """인용에 값의 월·일이 들어 있는지 본다(명세 3절 9번 B 방식, dh-11에서 C 방식으로 교체).
+    """인용에 값의 월·일이 들어 있는지 본다(명세 3절 9번 B 방식. C 방식(body_dates)과 함께 쓴다).
 
     `10월 31일`, `10.31`, `10/31`, `2026-10-31`, `11. 6.`처럼 월 다음에 구분자와 일이 오는
     표기를 인정한다. 앞뒤가 숫자인 경우(10.31 안의 10.3)는 일치로 보지 않는다.
@@ -188,14 +188,14 @@ _DATE_IN_TEXT = re.compile(
     r"|(?:('?\d{2})\s*[./년]\s*)?(\d{1,2})\s*(?:월|[./])"  # 두 자리 연도이거나 연도 없음. 하이픈은 기간 구분이라 받지 않는다
     r")"
     r"\s*(\d{1,2})(?:\s*일)?(?![\d])"
-    r"(?!\.\s*\d{1,2}(?:\s*[.(일]|\s|$))"  # 1. 10.31 / 2. 11. 6.(목): 뒤에 월·일이 이어지면 앞 수는 목록 번호다
+    r"(?(1)|(?!\.[ \t]*\d{1,2}(?:[ \t]*[.(일]|[ \t]|$)))"  # 1. 10.31 / 2. 11. 6.(목): 같은 줄에서 뒤에 월·일이 이어지면 앞 수는 목록 번호다(네 자리 연도 날짜는 제외)
     r"(?!\s*(?:시|:\d))"  # 10. 26. 9시 → 셋째 수는 시각이지 일이 아니다
     r"(?!\s*(?:이상|이하|미만|초과|점|학점|%|배))"  # 평점 3.5 이상 같은 숫자는 날짜가 아니다
 )
 # 기간의 끝을 일만 적은 표기: 2026. 1. 12.(월) ~ 23.(금) → 앞 날짜와 같은 달(끝 일이 시작 일보다 작으면 다음 달)
 _RANGE_END_DAY = re.compile(
     r"\.?\s*(?:\([^)]*\))?\s*(?:(?:오전|오후)\s*)?(?:\d{1,2}\s*시(?:\s*\d{1,2}\s*분)?\s*|\d{1,2}:\d{2}\s*)?"
-    r"(?:[~∼]|\s*[-–]\s*)\s*(\d{1,2})(?!\d)\s*(?:일|\.(?!\s*\d)|\(|(?=\s|$))"
+    r"(?:[~∼〜]|\s*[-–]\s*)\s*(\d{1,2})(?!\d)\s*(?:일|\.(?!\s*\d)|\(|(?=[ \t]*(?:\n|$)))"
 )
 
 
@@ -231,42 +231,47 @@ def body_dates(body: str, posted_on: date | None) -> set[date]:
 
     - 연도가 적힌 날짜는 그 연도로 본다. 두 자리 연도(26.8.12.)는 작성일 앞뒤 1년 안일 때만 연도로 읽는다.
       그 밖이면(10. 31. 18:00, 11.6. 9시처럼 시각이 붙은 경우) 앞의 두 수를 월·일로 읽는다.
-    - 연도가 없으면 작성일 앞뒤 반년 안에 드는 해를 모두 후보로 넣는다(_with_year).
+    - 연도가 없으면 작성일 120일 전부터 300일 뒤까지에 드는 해를 후보로 넣는다(_with_year).
       작성일이 없으면 연도 없는 날짜는 넣지 않는다. 있을 수 없는 날짜(13월, 2월 30일)는 버린다.
     """
     found: set[date] = set()
     text = unicodedata.normalize("NFKC", body)
-    previous: tuple[int, list[date]] | None = None  # (끝 위치, 날짜들): 기간 앞 날짜의 연도를 이어받는 데 쓴다
+    previous: tuple[int, list[date], bool] | None = None  # (끝 위치, 날짜들, 연도가 적혀 있었나): 기간 끝이 연도를 이어받는 데 쓴다
     for match in _DATE_IN_TEXT.finditer(text):
         year_text = match.group(1) or match.group(3)
         a, b = int(match.group(2) or match.group(4)), int(match.group(5))
         starts: list[date] = []
+        explicit = False  # 연도를 본문에서 읽었나
         if year_text and (len(year_text) == 4 or year_text.startswith("'")):
             try:
                 starts = [date(int(year_text.lstrip("'")) % 100 + 2000 if len(year_text.lstrip("'")) == 2 else int(year_text), a, b)]
             except ValueError:
                 starts = []
+            explicit = bool(starts)
         elif year_text:  # 두 자리 수가 앞에 붙음: 연도일 수도, 월일 수도 있다
             year = int(year_text) + 2000
             if posted_on is not None and abs(year - posted_on.year) <= 1:
                 try:
                     starts = [date(year, a, b)]
+                    explicit = True
                 except ValueError:
                     starts = []
             if not starts:
                 starts = _with_year(int(year_text), a, posted_on)
         else:
             starts = _with_year(a, b, posted_on)
-            # 2026.9.23.(수) ~ 10.31.: 기간 앞 날짜에 연도가 있으면 같은 해(끝이 앞서면 다음 해)로도 본다
-            if previous and re.fullmatch(r"[\s.()\w:]*[~∼]\s*", text[previous[0]:match.start()]) and len(text[previous[0]:match.start()]) <= 20:
+            # 2026.9.23.(수) ~ 10.31.: 기간 앞 날짜에 연도가 적혀 있으면 끝도 그 해(끝이 앞서면 다음 해)로만 본다
+            if previous and previous[2] and re.fullmatch(r"[\s.()\w:]*(?:[~∼〜]|[-–])\s*", text[previous[0]:match.start()]) and len(text[previous[0]:match.start()]) <= 20:
+                carried = []
                 for prev in previous[1]:
                     year = prev.year + (1 if (a, b) < (prev.month, prev.day) else 0)
                     try:
-                        starts.append(date(year, a, b))
+                        carried.append(date(year, a, b))
                     except ValueError:
                         pass
+                starts = carried or starts
         found.update(starts)
-        previous = (match.end(), starts)
+        previous = (match.end(), starts, explicit)
         tail = _RANGE_END_DAY.match(text, match.end())
         if tail:
             day = int(tail.group(1))
