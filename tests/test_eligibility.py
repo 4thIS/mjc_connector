@@ -568,8 +568,7 @@ def test_t16e_range_end_with_day_only():
     assert {date(2026, 1, 12), date(2026, 1, 23)} <= body_dates("접수기간 : 2026. 1. 12.(월) ~ 23.(금)", date(2026, 1, 5))
     assert date(2026, 11, 30) in body_dates("2026. 11. 19.(목) 12:00 ~ 30.(월)", date(2026, 11, 1))
     assert date(2027, 1, 3) in body_dates("접수 12. 28.(월) ~ 3.(목)", date(2026, 12, 20))  # 해를 넘기는 기간 끝
-    assert date(2027, 1, 23) in body_dates("접수 1. 12. ~ 23
-제출처: 학생처", date(2027, 1, 5))  # 줄 끝
+    assert date(2027, 1, 23) in body_dates("접수 1. 12. ~ 23" + chr(10) + "제출처: 학생처", date(2027, 1, 5))  # 줄 끝
 
 
 @pytest.mark.parametrize(
