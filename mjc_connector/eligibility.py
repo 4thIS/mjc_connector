@@ -183,46 +183,81 @@ def _quote_has_date(quote: str, value: date) -> bool:
 # 본문의 날짜 표기: 2026.10.15 / 2026. 10. 15. / '26. 9. 1. / 26.8.12. / 2026-10-15 / 2026년 5월 20일 / 10.31 / 10월 31일 / 11/6
 _DATE_IN_TEXT = re.compile(
     r"(?<![\d.])(?:(\d{4}|'?\d{2})\s*[./년-]\s*)?(\d{1,2})\s*(?:월|[./-])\s*(\d{1,2})(?:\s*일)?(?![\d])"
+    r"(?!\s*(?:이상|이하|미만|초과|점|학점|%|배))"  # 평점 3.5 이상 같은 숫자는 날짜가 아니다
+)
+# 기간의 끝을 일만 적은 표기: 2026. 1. 12.(월) ~ 23.(금) → 앞 날짜와 같은 달(끝 일이 시작 일보다 작으면 다음 달)
+_RANGE_END_DAY = re.compile(
+    r"\.?\s*(?:\([^)]*\))?\s*(?:\d{1,2}\s*시\s*|\d{1,2}:\d{2}\s*)?[~∼]\s*(\d{1,2})\s*(?:일|\.(?!\s*\d)|\(|(?=\s|$))"
 )
 
 
-# 기간의 끝을 일만 적은 표기: 2026. 1. 12.(월) ~ 23.(금) → 앞 날짜와 같은 해·같은 달
-_RANGE_END_DAY = re.compile(r"\.?\s*(?:\([^)]*\))?\s*(?:\d{1,2}\s*시\s*|\d{1,2}:\d{2}\s*)?[~∼]\s*(\d{1,2})\s*(?:일|\.(?!\s*\d)|\(|$)")
+def _with_year(month: int, day: int, posted_on: date | None) -> list[date]:
+    """연도 없는 월·일의 후보. 작성일 연도와, 작성일보다 앞서면 다음 해도 함께 넣는다(공지가 기간 중이나 뒤에 올라온 경우)."""
+    if posted_on is None:
+        return []
+    out = []
+    for year in (posted_on.year, posted_on.year + 1):
+        try:
+            value = date(year, month, day)
+        except ValueError:
+            continue
+        if year == posted_on.year or date(posted_on.year, month, day if day <= 28 else 28) < posted_on:
+            out.append(value)
+    return out
+
+
+def _next_month_day(start: date, day: int) -> date | None:
+    year, month = (start.year + 1, 1) if start.month == 12 else (start.year, start.month + 1)
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return None
 
 
 def body_dates(body: str, posted_on: date | None) -> set[date]:
     """본문에서 날짜 후보를 뽑는다(명세 3절 9번 C).
 
-    연도가 적힌 날짜는 그 연도로, 연도가 없으면 공지 작성일의 연도로 보되 작성일보다 앞서면 다음 해로 본다.
-    작성일이 없으면 연도 없는 날짜는 후보에 넣지 않는다. 있을 수 없는 날짜(13월, 2월 30일)는 버린다.
+    - 연도가 적힌 날짜는 그 연도로 본다. 두 자리 연도(26.8.12.)는 작성일 앞뒤 1년 안일 때만 연도로 읽는다.
+      그 밖이면(10. 31. 18:00, 11.6. 9시처럼 시각이 붙은 경우) 앞의 두 수를 월·일로 읽는다.
+    - 연도가 없으면 작성일 연도로 보고, 작성일보다 앞선 날짜는 다음 해도 함께 후보로 넣는다.
+      작성일이 없으면 연도 없는 날짜는 넣지 않는다. 있을 수 없는 날짜(13월, 2월 30일)는 버린다.
     """
     found: set[date] = set()
     text = unicodedata.normalize("NFKC", body)
     for match in _DATE_IN_TEXT.finditer(text):
-        year_text, month, day = match.group(1), int(match.group(2)), int(match.group(3))
-        if year_text:
-            year = int(year_text.lstrip("'"))
-            year = year + 2000 if year < 100 else year
-        elif posted_on is not None:
-            year = posted_on.year
-        else:
-            continue
-        try:
-            value = date(year, month, day)
-        except ValueError:
-            continue
-        if not year_text and posted_on is not None and value < posted_on:
+        year_text, a, b = match.group(1), int(match.group(2)), int(match.group(3))
+        starts: list[date] = []
+        if year_text and (len(year_text) == 4 or year_text.startswith("'")):
             try:
-                value = date(year + 1, month, day)
+                starts = [date(int(year_text.lstrip("'")) % 100 + 2000 if len(year_text.lstrip("'")) == 2 else int(year_text), a, b)]
             except ValueError:
-                continue
-        found.add(value)
+                starts = []
+        elif year_text:  # 두 자리 수가 앞에 붙음: 연도일 수도, 월일 수도 있다
+            year = int(year_text) + 2000
+            if posted_on is not None and abs(year - posted_on.year) <= 1:
+                try:
+                    starts = [date(year, a, b)]
+                except ValueError:
+                    starts = []
+            if not starts:
+                starts = _with_year(int(year_text), a, posted_on)
+        else:
+            starts = _with_year(a, b, posted_on)
+        found.update(starts)
         tail = _RANGE_END_DAY.match(text, match.end())
         if tail:
-            try:
-                found.add(date(value.year, value.month, int(tail.group(1))))
-            except ValueError:
-                pass
+            day = int(tail.group(1))
+            for start in starts:
+                end = None
+                if day >= start.day:
+                    try:
+                        end = date(start.year, start.month, day)
+                    except ValueError:
+                        end = None
+                else:
+                    end = _next_month_day(start, day)
+                if end:
+                    found.add(end)
     return found
 
 

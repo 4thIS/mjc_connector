@@ -554,6 +554,8 @@ def test_t16b_year_is_filled_from_posted_date():
     assert v.verdict == "가능"
     # 작성일이 12월이고 날짜가 1월이면 다음 해로 본다
     assert date(2027, 1, 5) in body_dates("마감 1.5", date(2026, 12, 20))
+    # 공지가 기간 중에 올라오면 작성일보다 앞선 날짜도 그해 날짜로 후보에 있다
+    assert date(2026, 9, 25) in body_dates("신청기간 9.25 ~ 10.10", date(2026, 10, 1))
 
 
 def test_t16d_wrong_year_is_caught():
@@ -565,6 +567,9 @@ def test_t16d_wrong_year_is_caught():
 def test_t16e_range_end_with_day_only():
     assert {date(2026, 1, 12), date(2026, 1, 23)} <= body_dates("접수기간 : 2026. 1. 12.(월) ~ 23.(금)", date(2026, 1, 5))
     assert date(2026, 11, 30) in body_dates("2026. 11. 19.(목) 12:00 ~ 30.(월)", date(2026, 11, 1))
+    assert date(2027, 1, 3) in body_dates("접수 12. 28.(월) ~ 3.(목)", date(2026, 12, 20))  # 해를 넘기는 기간 끝
+    assert date(2027, 1, 23) in body_dates("접수 1. 12. ~ 23
+제출처: 학생처", date(2027, 1, 5))  # 줄 끝
 
 
 @pytest.mark.parametrize(
@@ -575,6 +580,9 @@ def test_t16e_range_end_with_day_only():
         ("2026년 5월 20일(수) ~ 5월 29일(금)", {"2026-05-20", "2026-05-29"}),
         ("문의 02-300-1045", set()),
         ("13.40 같은 숫자", set()),
+        ("평점 3.5 이상", set()),
+        ("마감 10. 31. 18:00", {"2026-10-31"}),
+        ("11.6. 9시", {"2026-11-06"}),
     ],
 )
 def test_body_dates_formats(text, expected):
