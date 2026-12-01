@@ -200,8 +200,9 @@ _RANGE_END_DAY = re.compile(
 
 
 def _with_year(month: int, day: int, posted_on: date | None) -> list[date]:
-    """연도 없는 월·일의 후보. 작성일 120일 전부터 350일 뒤까지에 드는 해를 넣는다.
+    """연도 없는 월·일의 후보. 작성일 89일 전부터 275일 뒤까지(365일)에 드는 해 하나를 넣는다.
 
+    창을 1년보다 짧게 두어 월·일마다 해가 하나만 나오게 한다(두 해가 다 후보면 틀린 연도가 통과한다).
     공지는 대개 앞으로의 기간을 알리므로 뒤쪽 창을 길게, 기간 중·마감 뒤에 올라온 경우를 위해 앞쪽 창을 짧게 둔다.
     해를 넘기는 기간(12월 작성·1월 마감, 1월 작성·12월 시작)도 들어간다. 창 밖의 해는 넣지 않아 틀린 연도는 걸린다.
     """
@@ -213,7 +214,7 @@ def _with_year(month: int, day: int, posted_on: date | None) -> list[date]:
             value = date(year, month, day)
         except ValueError:
             continue
-        if -120 <= (value - posted_on).days <= 350:
+        if -89 <= (value - posted_on).days <= 275:
             out.append(value)
     return out
 
@@ -231,7 +232,7 @@ def body_dates(body: str, posted_on: date | None) -> set[date]:
 
     - 연도가 적힌 날짜는 그 연도로 본다. 두 자리 연도(26.8.12.)는 작성일 앞뒤 1년 안일 때만 연도로 읽는다.
       그 밖이면(10. 31. 18:00, 11.6. 9시처럼 시각이 붙은 경우) 앞의 두 수를 월·일로 읽는다.
-    - 연도가 없으면 작성일 120일 전부터 350일 뒤까지에 드는 해를 후보로 넣는다(_with_year).
+    - 연도가 없으면 작성일 89일 전부터 275일 뒤까지에 드는 해를 후보로 넣는다(_with_year).
       작성일이 없으면 연도 없는 날짜는 넣지 않는다. 있을 수 없는 날짜(13월, 2월 30일)는 버린다.
     """
     found: set[date] = set()
@@ -289,7 +290,7 @@ def body_dates(body: str, posted_on: date | None) -> set[date]:
     return found
 
 
-def _year_is_consistent(quote: str, value: date, body: str, posted_on: date | None) -> bool:
+def _year_is_consistent(quote: str, value: date, posted_on: date | None) -> bool:
     """값의 연도가 공지와 어긋나지 않는지 본다(명세 3절 9번 C).
 
     인용 안의 날짜만 본다(본문 다른 곳에 적힌 지난해 날짜가 끼어들지 않게).
@@ -432,7 +433,7 @@ def _date(name: str, condition: DateCondition, today: date, body: str, posted_on
             evidence="근거 인용에 이 날짜가 들어 있지 않아 판정에 쓰지 않았습니다.",
         )
     # 연도 확인(명세 3절 9번 C). 월·일은 위 B가 인용에서 확인했으니, 여기서는 연도만 본다.
-    if source == "text_quote" and not _year_is_consistent(condition.quote or "", condition.value, body, posted_on):
+    if source == "text_quote" and not _year_is_consistent(condition.quote or "", condition.value, posted_on):
         return Reason(
             field=name,
             result="unknown",

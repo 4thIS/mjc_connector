@@ -602,7 +602,7 @@ def test_without_posted_date_only_the_quote_is_checked():
         ("10. 26. 10:00 ~ 30.(금)", date(2026, 10, 20), {"2026-10-26", "2026-10-30"}),
         ("접수기간 10월 26일(월) 오전 9시 ~ 30일(금)", date(2026, 10, 20), {"2026-10-26", "2026-10-30"}),
         ("접수 1. 12. - 23.", date(2027, 1, 5), {"2027-01-12", "2027-01-23"}),
-        ("마감 10.30", date(2026, 10, 30), {"2026-10-30"}),  # 300일 창 밖의 해(2027)는 넣지 않음
+        ("마감 10.30", date(2026, 10, 30), {"2026-10-30"}),  # 창(작성일 89일 전~275일 뒤) 밖의 해(2027)는 넣지 않음
     ],
 )
 def test_body_dates_ranges_and_years(text, posted, expected):
@@ -690,3 +690,11 @@ def test_t16e_day_only_range_end_is_judged_possible():
         body, date(2027, 1, 15), posted_on=date(2027, 1, 5),
     )
     assert _reason(v, "apply_end").source == "text_quote" and v.verdict == "가능"
+
+
+
+def test_year_window_gives_one_year_per_month_day():
+    # 창이 1년보다 길면 두 해가 다 후보가 되어 틀린 연도가 통과한다
+    for posted in (date(2026, 1, 10), date(2026, 3, 1), date(2026, 10, 1), date(2026, 12, 20)):
+        for month, day in ((1, 5), (3, 31), (8, 1), (12, 1), (12, 24)):
+            assert len(body_dates(f"마감 {month}.{day}", posted)) == 1, (posted, month, day)
