@@ -137,7 +137,7 @@ def test_demo_path_is_opened_only_when_set():
     assert _paths(server.app("/d3m0-example/mcp")) == {"/mcp", "/d3m0-example/mcp"}
 
 
-@pytest.mark.parametrize("bad", ["/mcp", "no-slash/mcp"])
+@pytest.mark.parametrize("bad", ["/mcp", "/mcp/", "no-slash/mcp", "/", "/{x}", "/a b/mcp"])
 def test_bad_demo_path_keeps_the_public_address_running(bad, caplog):
     """시연 경로를 잘못 적어도 알파 주소(/mcp)는 멈추지 않는다. 시연 주소만 열지 않고 경고를 남긴다."""
     with caplog.at_level("WARNING"):

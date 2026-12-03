@@ -16,7 +16,7 @@
 - MJC_REQUEST_LOG: 학교 서버 요청 기록 파일(common/limits.py). 시각·성공 여부·실패 종류만 적는다. 하루 상한을
   재시작 뒤에도 이어 세는 데 쓰므로 서비스 설정(deploy/mjc-connector.service)에서 늘 켠다
 - MJC_SURVEY_URL: 시험 운영 설문 주소. 있으면 사용자가 의견·설문을 물을 때 AI가 알려 줄 수 있게 서버 안내문에 넣는다
-- MJC_DEMO_PATH: 시연 주소의 경로(/로 시작, /mcp와 다르게). 없으면 시연 주소를 열지 않는다.
+- MJC_DEMO_PATH: 시연 주소의 경로(영문·숫자·._~- 구간을 /로 이은 값, /mcp와 다르게). 없거나 형식이 틀리면 시연 주소를 열지 않는다.
   주소를 아는 사람은 누구나 접속할 수 있으므로 추측하기 어려운 값으로 정하고, 리포·문서에 적지 않는다
 """
 
@@ -24,6 +24,7 @@ import contextlib
 import functools
 import logging
 import os
+import re
 import sys
 
 import uvicorn
@@ -116,6 +117,10 @@ def transport_security(public_hosts: str | None = None) -> TransportSecuritySett
     )
 
 
+# 시연 경로는 영문·숫자·._~- 로 된 구간을 /로 이은 값만 받는다({x} 같은 경로 변수나 공백이 들어가면 다른 주소까지 걸린다).
+_DEMO_PATH = re.compile(r"(/[A-Za-z0-9._~-]+)+/?")
+
+
 def app(demo_path: str | None = None) -> Starlette:
     """공개 주소(/mcp)와, 시연 경로가 정해져 있으면 시연 주소를 한 프로세스에 올린다.
 
@@ -123,7 +128,7 @@ def app(demo_path: str | None = None) -> Starlette:
     """
     path = (os.environ.get("MJC_DEMO_PATH", "") if demo_path is None else demo_path).strip()
     servers = [(mcp, "/mcp")]
-    if path and (not path.startswith("/") or path == "/mcp"):
+    if path and (not _DEMO_PATH.fullmatch(path) or path.rstrip("/") == "/mcp"):
         # 값을 잘못 적어도 알파 주소까지 멈추지 않게 시연 주소만 열지 않는다. 경로 값은 기록에 남기지 않는다.
         logging.getLogger(__name__).warning(
             "MJC_DEMO_PATH 값이 형식에 맞지 않아 시연 주소를 열지 않았습니다(슬래시로 시작하고 공개 주소와 달라야 함)."
