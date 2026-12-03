@@ -186,9 +186,57 @@ def _quote_has_date(quote: str, value: date) -> bool:
     말은 끝이 없어서, 막을 말을 늘어놓는 대신 날짜 뒤에 오는 말만 받는다. 앞뒤가 숫자인 경우(10.31 안의 10.3)는 일치로 보지 않는다.
     """
     text = unicodedata.normalize("NFKC", quote)
+    return _quote_has_date_at(text, 0, len(text), value)
+
+
+def _quote_has_date_at(text: str, start: int, end: int, value: date) -> bool:
+    """text[start:end](인용) 안에 값의 월·일이 있는지 본다. 뒤따르는 말과 숫자 이어짐은 text 전체(본문의 주변 글)로 판단한다."""
     with_month = rf"(?<!\d)0?{value.month}\s*월\s*0?{value.day}(?!\d){_NOT_A_DATE_AFTER}"
     with_mark = rf"(?<!\d)0?{value.month}\s*[./-]\s*0?{value.day}(?!\d){_DATE_TAIL}"
-    return re.search(with_month, text) is not None or re.search(with_mark, text) is not None
+    for pattern, marked in ((with_month, False), (with_mark, True)):
+        for match in re.finditer(pattern, text):
+            if not (start <= match.start() and match.end() <= end):
+                continue
+            # 9.1-15의 1-15처럼 앞 날짜의 일 자리에서 시작하면 날짜가 아니다(앞 수가 12 이하일 때. 26.8.12.의 26은 연도)
+            before = re.search(r"(?<!\d)(\d{1,2})\s*[./-]\s*$", text[: match.start()]) if marked else None
+            if before and int(before.group(1)) <= 12:
+                continue
+            return True
+    return False
+
+
+def _quote_places(quote: str, body: str) -> list[tuple[str, int, int, str]]:
+    """인용이 본문에 나온 자리마다 (B용 주변 글, 그 안의 인용 시작, 인용 끝, C용 글)을 돌려준다.
+
+    AI가 인용을 어디서 잘랐는지에 판정이 흔들리지 않게, 본문의 실제 글을 함께 본다.
+    - B용: 같은 줄에서 인용 앞뒤 12글자까지(뒤따르는 말 '또는'·'주', 숫자 이어짐 '2/11'을 보려고)
+    - C용: 인용에 앞뒤로 이어진 숫자와 바로 앞에 붙은 연도(2025. / '25.)까지(연도만 빼고 자른 인용을 잡으려고)
+    """
+    text = unicodedata.normalize("NFKC", body)
+    keep = [i for i, ch in enumerate(text) if not ch.isspace()]
+    stripped = "".join(text[i] for i in keep)
+    target = _normalize(quote)
+    places: list[tuple[str, int, int, str]] = []
+    if not target:
+        return places
+    found = stripped.find(target)
+    while found != -1:
+        start, end = keep[found], keep[found + len(target) - 1] + 1
+        line_start = text.rfind("\n", 0, start) + 1
+        line_end = text.find("\n", end)
+        line_end = len(text) if line_end == -1 else line_end
+        b_from, b_to = max(line_start, start - 12), min(line_end, end + 12)
+        c_from, c_to = start, end
+        while c_from > line_start and text[c_from - 1].isdigit():
+            c_from -= 1
+        year = re.search(r"(?:\d{4}|['’‘]\d{2})\s*[./년-]\s*$", text[line_start:c_from])
+        if year:
+            c_from -= len(year.group())
+        while c_to < line_end and text[c_to].isdigit():
+            c_to += 1
+        places.append((text[b_from:b_to], start - b_from, end - b_from, text[c_from:c_to]))
+        found = stripped.find(target, found + 1)
+    return places
 
 
 # 점·슬래시·하이픈으로 쓴 월·일 뒤에 와야 하는 날짜다운 말(허용 목록): 마침표(10.31.), 요일 괄호(10.31(금)), 일(일수 제외),
@@ -294,11 +342,13 @@ def body_dates(body: str, posted_on: date | None) -> set[date]:
         starts: list[date] = []
         explicit = False  # 연도를 본문에서 읽었나
         month_day = (a, b)
-        # 앞 날짜와 기간 기호로 이어져 있나. 같은 줄 안에서만 본다(따로 적힌 글머리 항목을 한 기간으로 묶지 않게)
+        # 앞 날짜와 기간 기호로 이어져 있나. 본문은 HTML에서 옮기며 문장 중간에 줄바꿈이 들어가므로(2026.03.18.(\n수\n) ~ 03.24.)
+        # 줄바꿈은 허용하되, 줄바꿈 뒤에 글머리(-, •, 1.)가 오면 새 항목이라 한 기간으로 묶지 않는다
         gap = text[previous[0]:match.start()] if previous else ""
         is_range = (
-            bool(previous) and len(gap) <= 20 and "\n" not in gap
-            and re.fullmatch(r"[ \t.()\w:]*(?:[~∼〜]|[-–])[ \t]*", gap) is not None
+            bool(previous) and len(gap) <= 20
+            and re.search(r"\n\s*(?:[-•·*]|\d{1,2}\s*[.)])", gap) is None
+            and re.fullmatch(r"[\s.()\w:]*(?:[~∼〜]|[-–])\s*", gap) is not None
         )
         if year_text and (len(year_text) == 4 or year_text.startswith("'")):
             try:
@@ -525,9 +575,13 @@ def _date(name: str, condition: DateCondition, today: date, body: str, posted_on
     # 본문에 있는 인용이라도 그 안에 이 날짜가 없으면 다른 날짜를 근거로 댄 것이다.
     # 이미지에서 읽은 값은 본문 근거가 없으므로 대조하지 않는다.
     quote = condition.quote or ""
+    # 인용이 본문에 나온 자리마다 주변 글과 함께 본다. 같은 인용이 여러 번 나오면 어느 자리인지 모르므로 모두에서 맞아야 한다.
+    places = _quote_places(quote, body) if source == "text_quote" else []
     # 추출기(body_dates)가 읽어 낸 날짜는 통과 근거로 쓰지 않는다. 추출기가 사람 수·일수·시각을 날짜로 잘못 읽어도
     # 그 날짜가 근거로 통과하지 않게, 월·일은 인용에 직접 적혀 있어야 한다(추출기는 아래 연도 확인에만 쓴다).
-    if source == "text_quote" and not _quote_has_date(quote, condition.value):
+    if source == "text_quote" and not (
+        places and all(_quote_has_date_at(text, start, end, condition.value) for text, start, end, _ in places)
+    ):
         return Reason(
             field=name,
             result="unknown",
@@ -535,7 +589,7 @@ def _date(name: str, condition: DateCondition, today: date, body: str, posted_on
             evidence="근거 인용에 이 날짜가 들어 있지 않아 판정에 쓰지 않았습니다.",
         )
     # 연도 확인(명세 3절 9번 C). 월·일은 위 B가 인용에서 확인했으니, 여기서는 연도만 본다.
-    if source == "text_quote" and not _year_is_consistent(condition.quote or "", condition.value, posted_on):
+    if source == "text_quote" and not all(_year_is_consistent(around, condition.value, posted_on) for *_, around in places):
         return Reason(
             field=name,
             result="unknown",

@@ -950,3 +950,55 @@ def test_month_day_with_a_date_like_tail_is_accepted(quote, value):
 @pytest.mark.parametrize("quote", ["작년(25년) 마감 11.6", "25년 2학기 11월 6일 마감", "25-2학기 성적 정정 11.6까지", "2025학년도 10월 26-11월 6일"])
 def test_rare_written_year_forms_block_a_guessed_year(quote):
     assert not _year_ok(quote, "2026-11-06", date(2026, 10, 1))
+
+
+# --- 인용은 본문에서 찾은 자리의 앞뒤 글자와 함께 본다(인용을 어디서 잘랐는지에 흔들리지 않게) ---
+
+
+def _end_reason(body, quote, value, posted, today=None):
+    v = evaluate(
+        parse_profile(PROFILE),
+        _extraction(apply_start={"value": None}, apply_end={"value": value, "quote": quote}),
+        body, today or posted, posted_on=posted,
+    )
+    return _reason(v, "apply_end")
+
+
+@pytest.mark.parametrize(
+    "body, quote, value, posted",
+    [
+        ("대상: 직전학기 평균평점 2.5 또는 백분위 70 이상", "직전학기 평균평점 2.5", "2026-02-05", date(2026, 2, 6)),  # G3 09
+        ("자격심사 : 11월 1주 중", "자격심사 : 11월 1", "2026-11-01", date(2026, 10, 16)),  # G3 31
+        ("신청 2/6~2/11 학생처", "2/6~2/1", "2025-02-06", date(2026, 2, 6)),  # G3 09: 숫자 중간에서 자른 인용
+        ("국가장학부-4262(2025.10.15.) 관련", "10.15", "2026-10-15", date(2026, 2, 23)),  # G3 08: 연도만 빼고 자른 인용
+        ("신청: 2026.2.9.(월) ~ 2027.02.20.(금)", "02.20", "2026-02-20", date(2026, 3, 18)),  # G3 07
+    ],
+)
+def test_cut_quotes_are_judged_with_the_text_around_them(body, quote, value, posted):
+    assert _end_reason(body, quote, value, posted).source == "unverified_quote"
+
+
+def test_a_cleanly_cut_quote_still_passes():
+    body = "신청기간: 2026.10.15 ~ 2026.10.31. 접수 방법은 학과 사무실 방문."
+    assert _end_reason(body, "2026.10.31", "2026-10-31", date(2026, 10, 1)).source == "text_quote"
+    assert _end_reason("마감 10.31까지 제출", "10.31", "2026-10-31", date(2026, 10, 1)).source == "text_quote"
+
+
+def test_a_quote_found_twice_must_hold_at_every_place():
+    body = "작년 마감 2025.10.31. 올해 신청 10.31까지."
+    assert _end_reason(body, "10.31", "2026-10-31", date(2026, 10, 1)).source == "unverified_quote"
+
+
+def test_day_range_tail_is_not_a_month_day():
+    from mjc_connector.eligibility import _quote_has_date
+
+    assert not _quote_has_date("접수 9.1-15 학생처", date(2027, 1, 15))
+    assert not _quote_has_date("신청 3.10-15", date(2026, 10, 15))
+
+
+def test_line_breaks_inside_a_sentence_keep_the_range_year():
+    # HTML에서 옮긴 본문은 괄호 안에도 줄바꿈이 들어간다(G3 17). 마감은 시작일의 연도를 이어받는다
+    body = "신청기간" + chr(10) + ": 2026.03.18.(" + chr(10) + "수" + chr(10) + ") ~ 03.24.(" + chr(10) + "화" + chr(10) + ")"
+    quote = "신청기간 : 2026.03.18.(수) ~ 03.24.(화)"
+    assert _end_reason(body, quote, "2026-03-24", date(2026, 3, 17)).source == "text_quote"
+    assert _end_reason(body, quote, "2025-03-24", date(2026, 3, 17)).source == "unverified_quote"
