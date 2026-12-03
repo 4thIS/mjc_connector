@@ -2,7 +2,7 @@
 
 학교가 이용을 허락한 공지 게시판 공개 글을 다루는 도구(공지 목록·본문·이미지)와 학과 목록, 공지 해당 여부 판정 도구만 등록한다.
 도서관 좌석 도구는 좌석 시스템 쪽이 서버 부하를 이유로 허락하지 않아 등록하지 않는다. 학사일정 도구는 학교가
-학술제·본선 시연에 한해 허락했으므로, 시연 기기에만 등록하는 시연 주소(MJC_DEMO_PATH)에만 둔다. 로그인이 필요한 도구(강좌 검색·강의계획서)와
+학술제·본선 시연에 한해 허락했으므로, 주소를 공개하지 않는 시연 주소(MJC_DEMO_PATH)에만 둔다. 로그인이 필요한 도구(강좌 검색·강의계획서)와
 로그인 도우미는 불러오지 않는다. 여러 학생의 계정·세션을 다루는 문제는 별도 설계가 필요하다.
 
 - 서버 안쪽 주소(127.0.0.1)에만 열고, 공개는 앞단의 터널이 맡는다.
@@ -95,12 +95,14 @@ def build(with_calendar: bool = False) -> MCPServer:
     if with_calendar:
         demo_calendar.register(server)
     limit_requests_per_call(server)
-    usage.instrument(server)  # 도구 등록을 모두 마친 뒤에 단다
+    if not with_calendar:
+        # 사용 통계는 학생 시험 운영(알파)용이다. 시연 호출이 섞이지 않게 시연 서버에는 달지 않는다.
+        usage.instrument(server)  # 도구 등록을 모두 마친 뒤에 단다
     return server
 
 
 mcp = build()  # 알파 참가자가 쓰는 주소(/mcp)
-demo = build(with_calendar=True)  # 시연 기기에만 등록하는 주소(MJC_DEMO_PATH)
+demo = build(with_calendar=True)  # 주소를 공개하지 않고 시연 기기에만 등록하는 주소(MJC_DEMO_PATH)
 
 
 def transport_security(public_hosts: str | None = None) -> TransportSecuritySettings:
@@ -121,9 +123,12 @@ def app(demo_path: str | None = None) -> Starlette:
     """
     path = (os.environ.get("MJC_DEMO_PATH", "") if demo_path is None else demo_path).strip()
     servers = [(mcp, "/mcp")]
-    if path:
-        if not path.startswith("/") or path == "/mcp":
-            raise ValueError("MJC_DEMO_PATH는 /로 시작하고 /mcp와 달라야 합니다.")
+    if path and (not path.startswith("/") or path == "/mcp"):
+        # 값을 잘못 적어도 알파 주소까지 멈추지 않게 시연 주소만 열지 않는다. 경로 값은 기록에 남기지 않는다.
+        logging.getLogger(__name__).warning(
+            "MJC_DEMO_PATH 값이 형식에 맞지 않아 시연 주소를 열지 않았습니다(슬래시로 시작하고 공개 주소와 달라야 함)."
+        )
+    elif path:
         servers.append((demo, path))
     security = transport_security()
     apps = [

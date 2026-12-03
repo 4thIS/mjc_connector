@@ -112,10 +112,20 @@ def test_demo_server_adds_only_the_calendar():
     assert _tool_names(server.demo) == EXPECTED_TOOLS | {"get_academic_calendar"}
 
 
-def test_demo_tools_are_limited_and_instrumented():
+def test_demo_tools_are_limited_per_call():
     for tool in server.demo._tool_manager.list_tools():
         assert getattr(tool.fn, "_mjc_request_budget", False), tool.name
-        assert getattr(tool.fn, "__wrapped__", None) is not None, tool.name
+
+
+def test_only_the_public_address_is_recorded_in_usage_stats(monkeypatch):
+    """시연 호출이 학생 시험 운영 통계에 섞이지 않게 시연 서버에는 사용 기록을 달지 않는다."""
+    from mjc_connector import usage
+
+    written = []
+    monkeypatch.setattr(usage, "_write", written.append)
+    server.mcp._tool_manager.get_tool("list_departments").fn()
+    server.demo._tool_manager.get_tool("list_departments").fn()
+    assert [entry["tool"] for entry in written] == ["list_departments"]
 
 
 def _paths(app) -> set[str]:
@@ -128,9 +138,11 @@ def test_demo_path_is_opened_only_when_set():
 
 
 @pytest.mark.parametrize("bad", ["/mcp", "no-slash/mcp"])
-def test_demo_path_must_differ_from_the_public_path(bad):
-    with pytest.raises(ValueError):
-        server.app(bad)
+def test_bad_demo_path_keeps_the_public_address_running(bad, caplog):
+    """시연 경로를 잘못 적어도 알파 주소(/mcp)는 멈추지 않는다. 시연 주소만 열지 않고 경고를 남긴다."""
+    with caplog.at_level("WARNING"):
+        assert _paths(server.app(bad)) == {"/mcp"}
+    assert "MJC_DEMO_PATH" in caplog.text and bad not in caplog.text
 
 
 def test_each_path_lists_its_own_tools():
