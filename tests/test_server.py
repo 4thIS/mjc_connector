@@ -132,17 +132,34 @@ def _paths(app) -> set[str]:
     return {route.path for route in app.routes}
 
 
-def test_demo_path_is_opened_only_when_set():
+KEY = "0123456789abcdef0123456789abcdef"  # 시험용 키(openssl rand -hex 16 형식)
+
+
+def test_demo_address_is_opened_only_when_the_key_is_set():
     assert _paths(server.app("")) == {"/mcp"}
-    assert _paths(server.app("/d3m0-example/mcp")) == {"/mcp", "/d3m0-example/mcp"}
+    assert _paths(server.app(KEY)) == {"/mcp", f"/{KEY}/mcp"}
 
 
-@pytest.mark.parametrize("bad", ["/mcp", "/mcp/", "no-slash/mcp", "/", "/{x}", "/a b/mcp"])
-def test_bad_demo_path_keeps_the_public_address_running(bad, caplog):
+@pytest.mark.parametrize(
+    "bad",
+    ["/mcp", "mcp", "..", "short", KEY[:-1], KEY + "0", KEY.upper(), KEY[:-2] + "/.", "{x}" + KEY[3:], KEY[:-1] + " "],
+)
+def test_bad_demo_key_keeps_the_public_address_running(bad, caplog):
     """시연 경로를 잘못 적어도 알파 주소(/mcp)는 멈추지 않는다. 시연 주소만 열지 않고 경고를 남긴다."""
     with caplog.at_level("WARNING"):
         assert _paths(server.app(bad)) == {"/mcp"}
-    assert "MJC_DEMO_PATH" in caplog.text and bad not in caplog.text
+    assert "MJC_DEMO_KEY" in caplog.text and bad.strip() not in caplog.text
+
+
+def test_an_app_keeps_working_after_another_app_is_built():
+    from starlette.testclient import TestClient
+
+    first = server.app("")
+    server.app("")
+    headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+    with TestClient(first, base_url="http://127.0.0.1:8001") as client:
+        response = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers=headers)
+    assert response.status_code == 200
 
 
 def test_each_path_lists_its_own_tools():
@@ -150,9 +167,9 @@ def test_each_path_lists_its_own_tools():
 
     headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
     body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
-    with TestClient(server.app("/d3m0-example/mcp"), base_url="http://127.0.0.1:8001") as client:
+    with TestClient(server.app(KEY), base_url="http://127.0.0.1:8001") as client:
         public = client.post("/mcp", json=body, headers=headers).json()["result"]["tools"]
-        demo = client.post("/d3m0-example/mcp", json=body, headers=headers).json()["result"]["tools"]
+        demo = client.post(f"/{KEY}/mcp", json=body, headers=headers).json()["result"]["tools"]
     assert {t["name"] for t in public} == EXPECTED_TOOLS
     assert {t["name"] for t in demo} == EXPECTED_TOOLS | {"get_academic_calendar"}
 

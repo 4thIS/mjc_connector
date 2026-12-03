@@ -2,7 +2,7 @@
 
 학교가 이용을 허락한 공지 게시판 공개 글을 다루는 도구(공지 목록·본문·이미지)와 학과 목록, 공지 해당 여부 판정 도구만 등록한다.
 도서관 좌석 도구는 좌석 시스템 쪽이 서버 부하를 이유로 허락하지 않아 등록하지 않는다. 학사일정 도구는 학교가
-학술제·본선 시연에 한해 허락했으므로, 주소를 공개하지 않는 시연 주소(MJC_DEMO_PATH)에만 둔다. 로그인이 필요한 도구(강좌 검색·강의계획서)와
+학술제·본선 시연에 한해 허락했으므로, 주소를 공개하지 않는 시연 주소(MJC_DEMO_KEY)에만 둔다. 로그인이 필요한 도구(강좌 검색·강의계획서)와
 로그인 도우미는 불러오지 않는다. 여러 학생의 계정·세션을 다루는 문제는 별도 설계가 필요하다.
 
 - 서버 안쪽 주소(127.0.0.1)에만 열고, 공개는 앞단의 터널이 맡는다.
@@ -16,8 +16,8 @@
 - MJC_REQUEST_LOG: 학교 서버 요청 기록 파일(common/limits.py). 시각·성공 여부·실패 종류만 적는다. 하루 상한을
   재시작 뒤에도 이어 세는 데 쓰므로 서비스 설정(deploy/mjc-connector.service)에서 늘 켠다
 - MJC_SURVEY_URL: 시험 운영 설문 주소. 있으면 사용자가 의견·설문을 물을 때 AI가 알려 줄 수 있게 서버 안내문에 넣는다
-- MJC_DEMO_PATH: 시연 주소의 경로(영문·숫자·._~- 구간을 /로 이은 값, /mcp와 다르게). 없거나 형식이 틀리면 시연 주소를 열지 않는다.
-  주소를 아는 사람은 누구나 접속할 수 있으므로 추측하기 어려운 값으로 정하고, 리포·문서에 적지 않는다
+- MJC_DEMO_KEY: 시연 주소(/<키>/mcp)의 키. 소문자 hex 32자리(openssl rand -hex 16). 없거나 형식이 틀리면 시연 주소를 열지 않는다.
+  주소를 아는 사람은 누구나 접속할 수 있으므로 리포·문서·화면에 적지 않는다
 """
 
 import contextlib
@@ -103,7 +103,7 @@ def build(with_calendar: bool = False) -> MCPServer:
 
 
 mcp = build()  # 알파 참가자가 쓰는 주소(/mcp)
-demo = build(with_calendar=True)  # 주소를 공개하지 않고 시연 기기에만 등록하는 주소(MJC_DEMO_PATH)
+demo = build(with_calendar=True)  # 주소를 공개하지 않고 시연 기기에만 등록하는 주소(MJC_DEMO_KEY)
 
 
 def transport_security(public_hosts: str | None = None) -> TransportSecuritySettings:
@@ -117,44 +117,48 @@ def transport_security(public_hosts: str | None = None) -> TransportSecuritySett
     )
 
 
-# 시연 경로는 영문·숫자·._~- 로 된 구간을 /로 이은 값만 받는다({x} 같은 경로 변수나 공백이 들어가면 다른 주소까지 걸린다).
-_DEMO_PATH = re.compile(r"(/[A-Za-z0-9._~-]+)+/?")
+# 시연 주소의 키는 소문자 hex 32자리만 받는다(openssl rand -hex 16 출력). 경로를 운영자가 자유롭게 적으면
+# ., .., 끝 슬래시, {x} 같은 값이 공개 주소나 다른 주소에 걸릴 수 있어, 경로는 코드가 /<키>/mcp로 만든다.
+_DEMO_KEY = re.compile(r"[0-9a-f]{32}")
 
 
-def app(demo_path: str | None = None) -> Starlette:
-    """공개 주소(/mcp)와, 시연 경로가 정해져 있으면 시연 주소를 한 프로세스에 올린다.
+def app(demo_key: str | None = None) -> Starlette:
+    """공개 주소(/mcp)와, 시연 키가 정해져 있으면 시연 주소(/<키>/mcp)를 한 프로세스에 올린다.
 
     한 프로세스에 두어야 학교 서버 요청 상한(common/limits.py)을 두 주소가 함께 센다.
     """
-    path = (os.environ.get("MJC_DEMO_PATH", "") if demo_path is None else demo_path).strip()
+    key = (os.environ.get("MJC_DEMO_KEY", "") if demo_key is None else demo_key).strip()
     servers = [(mcp, "/mcp")]
-    if path and (not _DEMO_PATH.fullmatch(path) or path.rstrip("/") == "/mcp"):
-        # 값을 잘못 적어도 알파 주소까지 멈추지 않게 시연 주소만 열지 않는다. 경로 값은 기록에 남기지 않는다.
+    if key and not _DEMO_KEY.fullmatch(key):
+        # 값을 잘못 적어도 알파 주소까지 멈추지 않게 시연 주소만 열지 않는다. 키 값은 기록에 남기지 않는다.
         logging.getLogger(__name__).warning(
-            "MJC_DEMO_PATH 값이 형식에 맞지 않아 시연 주소를 열지 않았습니다(슬래시로 시작하고 공개 주소와 달라야 함)."
+            "MJC_DEMO_KEY 값이 형식(소문자 hex 32자리)에 맞지 않아 시연 주소를 열지 않았습니다."
         )
-    elif path:
-        servers.append((demo, path))
+    elif key:
+        servers.append((demo, f"/{key}/mcp"))
     security = transport_security()
-    apps = [
-        server.streamable_http_app(
+    routes = []
+    managers = []
+    for server, route in servers:
+        sub = server.streamable_http_app(
             streamable_http_path=route,
             json_response=True,
             stateless_http=True,
             transport_security=security,
             host=HOST,
         )
-        for server, route in servers
-    ]
+        routes.extend(sub.routes)
+        # 앱을 만들 때마다 서버의 세션 매니저가 새것으로 바뀌므로, 이 앱의 것을 바로 잡아 둔다.
+        managers.append(server.session_manager)
 
     @contextlib.asynccontextmanager
     async def lifespan(_app):
         async with contextlib.AsyncExitStack() as stack:
-            for server, _route in servers:
-                await stack.enter_async_context(server.session_manager.run())
+            for manager in managers:
+                await stack.enter_async_context(manager.run())
             yield
 
-    return Starlette(routes=[route for sub in apps for route in sub.routes], lifespan=lifespan)
+    return Starlette(routes=routes, lifespan=lifespan)
 
 
 def main() -> None:
