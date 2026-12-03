@@ -170,20 +170,28 @@ def _source(condition: _Evidence, body: str) -> Source:
     return "unverified_quote"
 
 
+# 수 뒤에 이런 말이 오면 날짜가 아니다: 비교어(이상·이하), 단위(시간·명·호·km), 점수(점·만점·학점), 평점 분모(/4.5)
+_NOT_A_DATE_AFTER = (
+    r"(?!\s*(?:이상|이하|미만|초과|만점|학점|점|%|배|시간|분|명|호|km|m(?![A-Za-z])|회|차|층|개|원|/\s*\d))"
+)
+
+
 def _quote_has_date(quote: str, value: date) -> bool:
     """인용에 값의 월·일이 들어 있는지 본다(명세 3절 9번 B 방식. C 방식(body_dates)과 함께 쓴다).
 
     `10월 31일`, `10.31`, `10/31`, `2026-10-31`, `11. 6.`처럼 월 다음에 구분자와 일이 오는
     표기를 인정한다. 앞뒤가 숫자인 경우(10.31 안의 10.3)는 일치로 보지 않는다.
     """
-    # 평점 3.5 이상 같은 단위·비교어가 붙은 수는 월·일로 보지 않는다(날짜 추출기와 같은 기준)
-    pattern = rf"(?<!\d)0?{value.month}\s*(?:월|[./-])\s*0?{value.day}(?!\d)(?!\s*(?:이상|이하|미만|초과|점|학점|%|배))"
+    # 평점 3.5 이상, 2.5시간, 3.15호, 3.5/4.5 같은 단위·비교어·분모가 붙은 수는 월·일로 보지 않는다(날짜 추출기와 같은 기준)
+    pattern = rf"(?<!\d)0?{value.month}\s*(?:월|[./-])\s*0?{value.day}(?!\d){_NOT_A_DATE_AFTER}"
     return re.search(pattern, unicodedata.normalize("NFKC", quote)) is not None
 
 
-# 인용에 연도가 적혀 있는지: 네 자리 연도(2025.10.31, 2025년 10월), '26., 앞 수가 13 이상인 세 마디(24.10.31)
+# 인용에 연도가 적혀 있는지. 어디에든 19xx·20xx·'yy가 있거나, 앞 수가 13 이상인 세 마디(24.10.31)면 연도가 있는 인용으로 본다.
+# 세 마디의 앞 수 앞에 다른 날짜가 붙어 있으면(10.26/11.6의 26) 연도가 아니다.
 _YEAR_TEXT = re.compile(
-    r"(?<!\d)(?:\d{4}\s*[./년-]\s*\d{1,2}|'\d{2}\s*[./]|(?:1[3-9]|[2-9]\d)\s*[./]\s*\d{1,2}\s*[./]\s*\d{1,2})"
+    r"(?<!\d)(?:19|20)\d{2}(?!\d)|'\d{2}(?!\d)"
+    r"|(?<!\d)(?<!\d[./])(?<!\d[./]\s)(?:1[3-9]|[2-9]\d)\s*[./]\s*\d{1,2}\s*[./]\s*\d{1,2}"
 )
 
 
@@ -197,7 +205,7 @@ _DATE_IN_TEXT = re.compile(
     r"\s*(\d{1,2})(?:\s*일)?(?![\d])"
     r"(?(1)|(?!\.[ \t]*\d{1,2}(?:[ \t]*[.(일]|[ \t]|$)))"  # 1. 10.31 / 2. 11. 6.(목): 같은 줄에서 뒤에 월·일이 이어지면 앞 수는 목록 번호다(네 자리 연도 날짜는 제외)
     r"(?!\s*(?:시|:\d))"  # 10. 26. 9시 → 셋째 수는 시각이지 일이 아니다
-    r"(?!\s*(?:이상|이하|미만|초과|점|학점|%|배))"  # 평점 3.5 이상 같은 숫자는 날짜가 아니다
+    + _NOT_A_DATE_AFTER  # 평점 3.5 이상, 2.5시간, 3.15호 같은 숫자는 날짜가 아니다
 )
 # 기간의 끝을 일만 적은 표기: 2026. 1. 12.(월) ~ 23.(금) → 앞 날짜와 같은 달(끝 일이 시작 일보다 작으면 다음 달)
 _RANGE_END_DAY = re.compile(
@@ -293,7 +301,9 @@ def body_dates(body: str, posted_on: date | None) -> set[date]:
                     found.add(aligned)
         elif year_text:  # 두 자리 수가 앞에 붙음: 연도일 수도, 월일 수도 있다
             year = int(year_text) + 2000
-            if posted_on is not None and abs(year - posted_on.year) <= 1:
+            # 작성일이 있으면 작성일 앞뒤 1년 안일 때만 연도로 본다. 작성일 없이 인용만 볼 때는 앞 수가 13 이상이라
+            # 월일 수 없을 때만 연도로 본다(26.8.12.(수) ~ 9.9.: 마감이 시작의 연도를 이어받게)
+            if (posted_on is not None and abs(year - posted_on.year) <= 1) or (posted_on is None and int(year_text) > 12):
                 try:
                     starts = [date(year, a, b)]
                     explicit = True
@@ -356,7 +366,8 @@ def _year_is_consistent(quote: str, value: date, posted_on: date | None) -> bool
 
     인용 안의 날짜만 보고, 확실할 때만 통과시킨다(본문 다른 곳에 적힌 지난해 날짜가 끼어들지 않게).
     1. 인용에 이 월·일이 연도와 함께 적혀 있으면, 값의 연도가 그중 하나여야 한다(작성일 없이도 본다).
-    2. 인용에 연도가 적혀 있는데 추출기가 이 날짜를 그 연도와 함께 읽지 못했으면 확인할 수 없으므로 통과시키지 않는다.
+    2. 인용 어디에든 연도 표기(_YEAR_TEXT)가 있으면, 값의 연도가 그 월·일 바로 앞에 적혀 있을 때만 통과시킨다.
+       작성일로 추정한 해는 쓰지 않는다(다른 해가 적힌 인용에서 추정한 해가 통과하지 않게).
     3. 인용에 연도가 없으면, 연도 규칙(_with_year·_start_for)으로 채운 연도여야 한다. 같은 월·일에 해가 둘 이상 나오면
        어느 쪽인지 알 수 없으므로 통과시키지 않는다.
     4. 인용에서 그 월·일을 읽지 못했으면(읽지 못한 표기, 목록 번호 때문에 잘못 읽은 경우) 값의 월·일에 연도 규칙을 바로 적용한다.
@@ -368,10 +379,13 @@ def _year_is_consistent(quote: str, value: date, posted_on: date | None) -> bool
     text = unicodedata.normalize("NFKC", quote)
     resolved = same(body_dates(quote, posted_on)) if posted_on is not None else set()
     if _YEAR_TEXT.search(text):
-        # 연도가 적힌 인용: 값의 연도가 그 월·일 바로 앞에 적혀 있거나(26.10.31, '26. 10. 31., 2026. 10. 31.),
-        # 연도 적힌 마감에 맞춘 시작일처럼 해가 하나로 정해질 때만 통과시킨다
-        written = rf"(?<!\d)(?:{value.year}|'?{value.year % 100:02d})\s*[./년-]\s*0?{value.month}\s*(?:월|[./-])\s*0?{value.day}(?!\d)"
-        return re.search(written, text) is not None or resolved == {value}
+        # 연도가 적힌 인용: 값의 연도가 그 월·일 바로 앞에 적혀 있을 때만 통과시킨다(26.10.31, '26. 10. 31., 2026. 10. 31.).
+        # 작성일로 추정한 해는 쓰지 않는다. 두 자리 연도 앞에 다른 날짜가 붙어 있으면(10.26/11.6의 26) 연도가 아니다.
+        written = (
+            rf"(?<!\d)(?<!\d[./])(?<!\d[./]\s)(?:{value.year}|'?{value.year % 100:02d})"
+            rf"\s*[./년-]\s*0?{value.month}\s*(?:월|[./-])\s*0?{value.day}(?!\d)"
+        )
+        return re.search(written, text) is not None
     if posted_on is None:
         return True
     if len(resolved) > 1:

@@ -805,9 +805,11 @@ def test_bullets_on_separate_lines_are_not_one_range():
     assert not _year_ok(quote, "2026-03-02", date(2026, 12, 1))
 
 
-def test_yearless_start_follows_a_deadline_with_a_year():
-    assert _year_ok("3. 2. ~ 2026. 12. 31.", "2026-03-02", date(2026, 5, 1))
+def test_yearless_start_next_to_a_written_year_is_not_guessed():
+    # 인용에 연도가 적혀 있으면 그 날짜 앞에 연도가 직접 적힌 값만 통과한다(작성일로 추정하지 않는다)
+    assert not _year_ok("3. 2. ~ 2026. 12. 31.", "2026-03-02", date(2026, 5, 1))
     assert not _year_ok("3. 2. ~ 2026. 12. 31.", "2027-03-02", date(2026, 5, 1))
+    assert _year_ok("3. 2. ~ 2026. 12. 31.", "2026-12-31", date(2026, 5, 1))
 
 
 # --- 연도 확인은 확실할 때만 통과한다(연도가 적혀 있는데 못 읽었거나 해가 둘이면 확인 필요) ---
@@ -829,3 +831,42 @@ def test_month_day_check_ignores_numbers_with_units():
 
     assert not _quote_has_date("평점 3.5 이상, 마감 10.31", date(2026, 3, 5))
     assert _quote_has_date("평점 3.5 이상, 마감 10.31", date(2026, 10, 31))
+
+
+@pytest.mark.parametrize(
+    "quote",
+    ["2025년도 11월 6일", "2025학년도 11월 6일", "2025 11.6", "'25 11.6", "11월 6일(2025년)", "작년(2025) 마감 11.6",
+     "2025.10.31 발표, 이의신청 11.6까지", "2025. 10. 31. 공고 / 11. 6. 마감"],
+)
+def test_any_written_year_blocks_a_guessed_year(quote):
+    assert not _year_ok(quote, "2026-11-06", date(2026, 10, 1))
+
+
+@pytest.mark.parametrize("quote", ["면접 10.26/11.6", "10.26. 11.6 마감"])
+def test_day_of_an_earlier_date_is_not_a_two_digit_year(quote):
+    assert not _year_ok(quote, "2026-11-06", date(2025, 10, 1))
+
+
+@pytest.mark.parametrize(
+    "quote, value",
+    [
+        ("근로시간 2.5시간, 마감 10.31", "2027-02-05"),
+        ("거리 1.5km 이내", "2027-01-05"),
+        ("10.31까지 3.15호 강의실", "2027-03-15"),
+        ("평점 3.5/4.5", "2027-03-05"),
+        ("평점 4.5 만점", "2027-04-05"),
+        ("2. 5명 선발", "2027-02-05"),
+        ("공문 제11-6호", "2026-11-06"),
+    ],
+)
+def test_numbers_with_units_are_not_month_day(quote, value):
+    from mjc_connector.eligibility import _quote_has_date
+
+    assert not _quote_has_date(quote, date.fromisoformat(value))
+
+
+def test_range_end_takes_a_two_digit_year_written_on_the_start():
+    # 시작에만 두 자리 연도를 적은 기간(G3 실제 공지 표기): 마감은 그 연도를 이어받는다
+    quote = "신청 접수 기간 : 26.8.12.(수) 9시∼9.9.(수) 18시"
+    assert _year_ok(quote, "2026-09-09", date(2026, 8, 1))
+    assert not _year_ok(quote, "2027-09-09", date(2026, 8, 1))
