@@ -900,3 +900,53 @@ def test_more_written_year_forms_block_a_guessed_year(quote):
 def test_typographic_apostrophe_year_written_on_the_date_passes():
     assert _year_ok("’26. 10. 31.(금) 마감", "2026-10-31", date(2026, 10, 1))
     assert not _year_ok("’26. 10. 31.(금) 마감", "2025-10-31", date(2026, 10, 1))
+
+
+# --- B는 점·슬래시·하이픈 월·일 뒤에 날짜다운 말이 올 때만 인정한다(허용 목록) ---
+
+
+@pytest.mark.parametrize(
+    "quote, value",
+    [
+        ("평균평점 2.5 또는 백분위 70", "2026-02-05"),  # G3 09번 원문 표기
+        ("평점 3.5(B+) 이상", "2027-03-05"),
+        ("수업일수 1/3 경과 전 등록금 반환", "2027-01-03"),
+        ("3-4교시 수업", "2027-03-04"),
+        ("결과는 2-3일 이내 통보", "2027-02-03"),
+        ("1-2월 중 실시", "2027-01-02"),
+        ("평점 3.5, B+", "2027-03-05"),
+    ],
+)
+def test_month_day_needs_a_date_like_tail(quote, value):
+    from mjc_connector.eligibility import _quote_has_date
+
+    assert not _quote_has_date(quote, date.fromisoformat(value))
+
+
+@pytest.mark.parametrize(
+    "quote, value",
+    [
+        ("마감 10.31.", "2026-10-31"),
+        ("10.31.(금) 18:00까지", "2026-10-31"),
+        ("10.31(금)", "2026-10-31"),
+        ("10.31까지 제출", "2026-10-31"),
+        ("10.15 ~ 10.31", "2026-10-15"),
+        ("10.15~10.31", "2026-10-31"),
+        ("10.31 18:00 마감", "2026-10-31"),
+        ("11.6 마감", "2026-11-06"),
+        ("10/31", "2026-10-31"),
+        ("2026-11-06", "2026-11-06"),
+        ("10월 31일 신청", "2026-10-31"),
+        ("10월 31일까지", "2026-10-31"),
+        ("2026. 10. 31.(토)", "2026-10-31"),
+    ],
+)
+def test_month_day_with_a_date_like_tail_is_accepted(quote, value):
+    from mjc_connector.eligibility import _quote_has_date
+
+    assert _quote_has_date(quote, date.fromisoformat(value))
+
+
+@pytest.mark.parametrize("quote", ["작년(25년) 마감 11.6", "25년 2학기 11월 6일 마감", "25-2학기 성적 정정 11.6까지", "2025학년도 10월 26-11월 6일"])
+def test_rare_written_year_forms_block_a_guessed_year(quote):
+    assert not _year_ok(quote, "2026-11-06", date(2026, 10, 1))
