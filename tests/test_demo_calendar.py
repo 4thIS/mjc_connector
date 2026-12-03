@@ -7,7 +7,7 @@ import pytest
 
 from common.errors import ToolError
 from common.models import AcademicCalendar, CalendarEvent
-from mjc_connector import calendar
+from mjc_connector import demo_calendar as calendar
 
 
 def _at(month, day, hour=12, minute=0):

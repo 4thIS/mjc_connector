@@ -33,7 +33,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from common import limits
 from tools import departments, notices
 
-from mjc_connector import calendar
+from mjc_connector import demo_calendar
 from mjc_connector import tool as eligibility_tool
 
 from mjc_connector import notice_image
@@ -93,7 +93,7 @@ def build(with_calendar: bool = False) -> MCPServer:
     notice_image.register(server)
     eligibility_tool.register(server)
     if with_calendar:
-        calendar.register(server)
+        demo_calendar.register(server)
     limit_requests_per_call(server)
     usage.instrument(server)  # 도구 등록을 모두 마친 뒤에 단다
     return server
