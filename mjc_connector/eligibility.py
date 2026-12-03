@@ -9,7 +9,7 @@ evaluate()는 네트워크를 쓰지 않는 순수 함수다. 프로필은 인�
 
 import re
 import unicodedata
-from datetime import date
+from datetime import date, timedelta
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, ValidationError
@@ -170,14 +170,294 @@ def _source(condition: _Evidence, body: str) -> Source:
     return "unverified_quote"
 
 
-def _quote_has_date(quote: str, value: date) -> bool:
-    """인용에 값의 월·일이 들어 있는지 본다(명세 3절 9번 B 방식, dh-11에서 C 방식으로 교체).
+# 수 뒤에 이런 말이 오면 날짜가 아니다: 비교어(이상·이하), 학사 단위(학년·학기·반), 근무(일제·주),
+# 단위(시간·명·호·km·MB), 점수(점·만점·학점·등급), 비율(3.2:1), 평점 분모(/4.5)
+_NOT_A_DATE_AFTER = (
+    r"(?!\s*(?:이상|이하|미만|초과|만점|학점|점|등급|%|배|시간|분|명|호|회|차|층|개|원|만원|억|"
+    r"학년|학기|반|일제|주|년|개월|(?i:km|kg|cm|mm|mb|kb|gb|m(?![a-z]))|:\s*\d|/\s*\d))"
+)
 
-    `10월 31일`, `10.31`, `10/31`, `2026-10-31`, `11. 6.`처럼 월 다음에 구분자와 일이 오는
-    표기를 인정한다. 앞뒤가 숫자인 경우(10.31 안의 10.3)는 일치로 보지 않는다.
+
+def _quote_has_date(quote: str, value: date) -> bool:
+    """인용에 값의 월·일이 들어 있는지 본다(명세 3절 9번 B 방식. C 방식(body_dates)과 함께 쓴다).
+
+    `10월 31일`처럼 '월'을 쓴 표기는 그대로 인정한다. `10.31`, `10/31`, `2026-10-31`, `11. 6.`처럼 점·슬래시·하이픈으로
+    쓴 월·일은 뒤에 날짜다운 말(_DATE_TAIL)이 올 때만 인정한다. 평점 2.5 또는, 1/3 경과, 3-4교시처럼 숫자 뒤에 올 수 있는
+    말은 끝이 없어서, 막을 말을 늘어놓는 대신 날짜 뒤에 오는 말만 받는다. 앞뒤가 숫자인 경우(10.31 안의 10.3)는 일치로 보지 않는다.
     """
-    pattern = rf"(?<!\d)0?{value.month}\s*(?:월|[./-])\s*0?{value.day}(?!\d)"
-    return re.search(pattern, unicodedata.normalize("NFKC", quote)) is not None
+    text = unicodedata.normalize("NFKC", quote)
+    return _quote_has_date_at(text, 0, len(text), value)
+
+
+def _quote_has_date_at(text: str, start: int, end: int, value: date) -> bool:
+    """text[start:end](인용) 안에 값의 월·일이 있는지 본다. 뒤따르는 말과 숫자 이어짐은 text 전체(본문의 주변 글)로 판단한다."""
+    with_month = rf"(?<!\d)0?{value.month}\s*월\s*0?{value.day}(?!\d){_NOT_A_DATE_AFTER}"
+    with_mark = rf"(?<!\d)0?{value.month}\s*[./-]\s*0?{value.day}(?!\d){_DATE_TAIL}"
+    for pattern, marked in ((with_month, False), (with_mark, True)):
+        for match in re.finditer(pattern, text):
+            if not (start <= match.start() and match.end() <= end):
+                continue
+            # 9.1-15의 1-15처럼 앞 날짜의 일 자리에서 시작하면 날짜가 아니다(앞 수가 12 이하일 때. 26.8.12.의 26은 연도)
+            before = re.search(r"(?<!\d)(\d{1,2})\s*[./-]\s*$", text[: match.start()]) if marked else None
+            if before and int(before.group(1)) <= 12:
+                continue
+            return True
+    return False
+
+
+def _quote_places(quote: str, body: str) -> list[tuple[str, int, int, str]]:
+    """인용이 본문에 나온 자리마다 (B용 주변 글, 그 안의 인용 시작, 인용 끝, C용 글)을 돌려준다.
+
+    AI가 인용을 어디서 잘랐는지에 판정이 흔들리지 않게, 본문의 실제 글을 함께 본다.
+    - B용: 같은 줄에서 인용 앞뒤 12글자까지(뒤따르는 말 '또는'·'주', 숫자 이어짐 '2/11'을 보려고)
+    - C용: 인용에 앞뒤로 이어진 숫자와 바로 앞에 붙은 연도(2025. / '25.)까지(연도만 빼고 자른 인용을 잡으려고)
+    """
+    text = unicodedata.normalize("NFKC", body)
+    keep = [i for i, ch in enumerate(text) if not ch.isspace()]
+    stripped = "".join(text[i] for i in keep)
+    target = _normalize(quote)
+    places: list[tuple[str, int, int, str]] = []
+    if not target:
+        return places
+    found = stripped.find(target)
+    while found != -1:
+        start, end = keep[found], keep[found + len(target) - 1] + 1
+        line_start = text.rfind("\n", 0, start) + 1
+        line_end = text.find("\n", end)
+        line_end = len(text) if line_end == -1 else line_end
+        b_from, b_to = max(line_start, start - 12), min(line_end, end + 12)
+        c_from, c_to = start, end
+        while c_from > line_start and text[c_from - 1].isdigit():
+            c_from -= 1
+        year = re.search(r"(?:\d{4}|['’‘]\d{2})\s*[./년-]\s*$", text[line_start:c_from])
+        if year:
+            c_from -= len(year.group())
+        while c_to < line_end and text[c_to].isdigit():
+            c_to += 1
+        places.append((text[b_from:b_to], start - b_from, end - b_from, text[c_from:c_to]))
+        found = stripped.find(target, found + 1)
+    return places
+
+
+# 점·슬래시·하이픈으로 쓴 월·일 뒤에 와야 하는 날짜다운 말(허용 목록): 마침표(10.31.), 요일 괄호(10.31(금)), 일(일수 제외),
+# 까지·부터, 기간 기호(~, -숫자), 시각(18:00, 9시), 마감·접수·신청·제출·오전·오후, 줄 끝
+_DATE_TAIL = (
+    r"(?=\s*(?:\.|\(\s*[월화수목금토일]\s*\)|일(?!\s*(?:간|이내|안|동안|전|후|째|제))|까지|부터|[~∼〜]|[-–]\s*\d"
+    r"|\d{1,2}\s*(?::|시)|마감|접수|신청|제출|오전|오후|$|\n))"
+)
+
+
+# 인용에 연도가 적혀 있는지. 어디에든 19xx·20xx·'yy가 있거나, 앞 수가 13 이상인 세 마디(24.10.31)면 연도가 있는 인용으로 본다.
+# 두 자리 연도(25년, 25학년도, 25-2학기)도 본다. 세 마디의 앞 수 앞에 다른 날짜가 붙어 있으면(10.26/11.6의 26) 연도가 아니다.
+_YEAR_TEXT = re.compile(
+    r"(?<!\d)(?:19|20)\d{2}(?!\d)|['’‘]\d{2}(?!\d)|(?<!\d)\d{2}\s*(?:학년도|년도|년(?!\s*\d{1,2}\s*월))"
+    r"|(?<!\d)\d{2}\s*-\s*[12]\s*학기"
+    r"|(?<!\d)(?<!\d[./])(?<!\d[./]\s)(?:1[3-9]|[2-9]\d)\s*[./]\s*\d{1,2}\s*[./]\s*\d{1,2}"
+)
+
+
+# 본문의 날짜 표기: 2026.10.15 / 2026. 10. 15. / '26. 9. 1. / 26.8.12. / 2026-10-15 / 2026년 5월 20일 / 10.31 / 10월 31일 / 11/6
+_DATE_IN_TEXT = re.compile(
+    r"(?<![\d.:])"
+    r"(?:"
+    r"(\d{4})\s*[./년-]\s*(\d{1,2})\s*(?:월|[./-])"  # 네 자리 연도: 2026.10.15 / 2026-10-15 / 2026년 10월
+    r"|(?:('?\d{2})\s*[./년]\s*)?(\d{1,2})\s*(?:월|[./])"  # 두 자리 연도이거나 연도 없음. 하이픈은 기간 구분이라 받지 않는다
+    r")"
+    r"\s*(\d{1,2})(?:\s*일)?(?![\d])"
+    r"(?(1)|(?!\.[ \t]*\d{1,2}(?:[ \t]*[.(일]|[ \t]|$)))"  # 1. 10.31 / 2. 11. 6.(목): 같은 줄에서 뒤에 월·일이 이어지면 앞 수는 목록 번호다(네 자리 연도 날짜는 제외)
+    r"(?!\s*(?:시|:\d))"  # 10. 26. 9시 → 셋째 수는 시각이지 일이 아니다
+    + _NOT_A_DATE_AFTER  # 평점 3.5 이상, 2.5시간, 3.15호 같은 숫자는 날짜가 아니다
+)
+# 기간의 끝을 일만 적은 표기: 2026. 1. 12.(월) ~ 23.(금) → 앞 날짜와 같은 달(끝 일이 시작 일보다 작으면 다음 달)
+_RANGE_END_DAY = re.compile(
+    # 같은 줄 안에서만 본다(다음 줄의 '- 5(목)' 글머리를 기간 끝으로 읽지 않게)
+    r"\.?[ \t]*(?:\([^)\n]*\))?[ \t]*(?:(?:오전|오후)[ \t]*)?"
+    r"(?P<time>\d{1,2}[ \t]*시(?:[ \t]*\d{1,2}[ \t]*분)?[ \t]*|\d{1,2}:\d{2}[ \t]*)?"
+    # 끝 일 뒤에는 '일'(3일간·5일 이내 같은 일수는 제외), 요일 한 글자 괄호('(금)'), 또는 마침표와 줄 끝만 온다.
+    # '~ 20(일반', 줄 끝 '- 20' 같은 맨 숫자는 사람 수 같은 다른 수일 수 있어 받지 않는다. '- 2. 대상'의 2.는 목록 번호다
+    r"(?:(?:[~∼〜]|[ \t]*[-–][ \t]*)[ \t]*(?P<day>\d{1,2})(?!\d)[ \t]*"
+    r"(?:일(?![ \t]*(?:간|이내|안|동안|전|후|째|이상|이하))|\.?[ \t]*\([ \t]*[월화수목금토일][ \t]*\)|\.(?=[ \t]*(?:\n|$)))"
+    # 10.26-30: 기호에 바로 붙고 줄이 끝나는 맨 숫자는 압축한 기간 표기로 본다. 시각 뒤('14:00~16')는 끝 시라 받지 않는다
+    r"|(?(time)(?!)|[~∼〜\-–](?P<bare>\d{1,2})(?=[ \t]*(?:\n|$)))"
+    r")"
+)
+
+
+# 마감이 작성일보다 이만큼 앞서도 그해로 본다(마감 직후에 올라오는 공지).
+_DEADLINE_GRACE_DAYS = 30
+
+
+def _with_year(month: int, day: int, posted_on: date | None) -> list[date]:
+    """연도 없는 마감(또는 날짜 하나)의 해: 작성일 30일 전 이후가 되는 가장 이른 해 하나(명세 3절 9번 C).
+
+    공지는 대개 아직 끝나지 않은 기간을 알린다. 해가 하나만 나오므로 틀린 연도는 걸린다.
+    마감이 30일 넘게 지난 기간을 다시 적은 공지(결과 발표 등)는 다음 해로 읽히는 한계가 있다.
+    기간의 시작일은 이 함수로 따로 정하지 않고 마감의 해에 맞춘다(_start_for).
+    """
+    if posted_on is None:
+        return []
+    earliest = posted_on - timedelta(days=_DEADLINE_GRACE_DAYS)
+    for year in (posted_on.year - 1, posted_on.year, posted_on.year + 1, posted_on.year + 2):
+        try:
+            value = date(year, month, day)
+        except ValueError:
+            continue
+        if value >= earliest:
+            return [value]
+    return []
+
+
+def _start_for(month: int, day: int, end: date) -> date | None:
+    """기간 시작일을 마감의 해에 맞춘다. 시작 월·일이 마감보다 뒤면 해를 걸친 기간이라 전해로 본다."""
+    year = end.year if (month, day) <= (end.month, end.day) else end.year - 1
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return None
+
+
+def _next_month_day(start: date, day: int) -> date | None:
+    year, month = (start.year + 1, 1) if start.month == 12 else (start.year, start.month + 1)
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return None
+
+
+def body_dates(body: str, posted_on: date | None) -> set[date]:
+    """본문에서 날짜 후보를 뽑는다(명세 3절 9번 C).
+
+    - 연도가 적힌 날짜는 그 연도로 본다. 두 자리 연도(26.8.12.)는 작성일 앞뒤 1년 안일 때만 연도로 읽는다.
+      그 밖이면(10. 31. 18:00, 11.6. 9시처럼 시각이 붙은 경우) 앞의 두 수를 월·일로 읽는다.
+    - 연도가 없으면 마감이 작성일 30일 전 이후인 가장 이른 해로 보고(_with_year), 기간의 시작일은 그 마감의 해에 맞춘다(_start_for).
+      작성일이 없으면 연도 없는 날짜는 넣지 않는다. 있을 수 없는 날짜(13월, 2월 30일)는 버린다.
+    """
+    found: set[date] = set()
+    text = unicodedata.normalize("NFKC", body)
+    # 앞 날짜: (끝 위치, 날짜들, 연도가 적혀 있었나, 월·일, 연도를 규칙으로 정했나). 기간 끝·시작의 연도를 맞추는 데 쓴다
+    previous: tuple[int, list[date], bool, tuple[int, int], bool] | None = None
+    for match in _DATE_IN_TEXT.finditer(text):
+        year_text = match.group(1) or match.group(3)
+        a, b = int(match.group(2) or match.group(4)), int(match.group(5))
+        starts: list[date] = []
+        explicit = False  # 연도를 본문에서 읽었나
+        month_day = (a, b)
+        # 앞 날짜와 기간 기호로 이어져 있나. 본문은 HTML에서 옮기며 문장 중간에 줄바꿈이 들어가므로(2026.03.18.(\n수\n) ~ 03.24.)
+        # 줄바꿈은 허용하되, 줄바꿈 뒤에 글머리(-, •, 1.)가 오면 새 항목이라 한 기간으로 묶지 않는다
+        gap = text[previous[0]:match.start()] if previous else ""
+        is_range = (
+            bool(previous) and len(gap) <= 20
+            and re.search(r"\n\s*(?:[-•·*]|\d{1,2}\s*[.)])", gap) is None
+            and re.fullmatch(r"[\s.()\w:]*(?:[~∼〜]|[-–])\s*", gap) is not None
+        )
+        if year_text and (len(year_text) == 4 or year_text.startswith("'")):
+            try:
+                starts = [date(int(year_text.lstrip("'")) % 100 + 2000 if len(year_text.lstrip("'")) == 2 else int(year_text), a, b)]
+            except ValueError:
+                starts = []
+            explicit = bool(starts)
+            # 3. 2. ~ 2026. 12. 31.: 연도 없는 시작일을 연도가 적힌 마감의 해에 맞춘다
+            if explicit and is_range and previous[4]:
+                aligned = _start_for(*previous[3], starts[0])
+                found.difference_update(previous[1])
+                if aligned:
+                    found.add(aligned)
+        elif year_text:  # 두 자리 수가 앞에 붙음: 연도일 수도, 월일 수도 있다
+            year = int(year_text) + 2000
+            # 작성일이 있으면 작성일 앞뒤 1년 안일 때만 연도로 본다. 작성일 없이 인용만 볼 때는 앞 수가 13 이상이라
+            # 월일 수 없을 때만 연도로 본다(26.8.12.(수) ~ 9.9.: 마감이 시작의 연도를 이어받게)
+            if (posted_on is not None and abs(year - posted_on.year) <= 1) or (posted_on is None and int(year_text) > 12):
+                try:
+                    starts = [date(year, a, b)]
+                    explicit = True
+                except ValueError:
+                    starts = []
+            if not starts:
+                month_day = (int(year_text), a)
+                starts = _with_year(*month_day, posted_on)
+        else:
+            starts = _with_year(a, b, posted_on)
+            # 2026.9.23.(수) ~ 10.31.: 기간 앞 날짜에 연도가 적혀 있으면 끝도 그 해(끝이 앞서면 다음 해)로만 본다
+            if is_range and previous[2]:
+                carried = []
+                for prev in previous[1]:
+                    year = prev.year + (1 if (a, b) < (prev.month, prev.day) else 0)
+                    try:
+                        carried.append(date(year, a, b))
+                    except ValueError:
+                        pass
+                starts = carried or starts
+            # 9. 1. ~ 12. 31.: 연도 없는 기간은 마감(이 날짜)의 해로 정하고 시작일을 그 해에 맞춘다(규칙 라)
+            elif is_range and previous[4] and starts:
+                aligned = _start_for(*previous[3], starts[0])
+                found.difference_update(previous[1])
+                if aligned:
+                    found.add(aligned)
+        yearless = not explicit and bool(starts) and starts == _with_year(*month_day, posted_on)
+        found.update(starts)
+        previous = (match.end(), starts, explicit, month_day, yearless)
+        tail = _RANGE_END_DAY.match(text, match.end())
+        if not tail:
+            continue
+        day = int(tail.group("day") or tail.group("bare"))
+        if yearless:
+            # 1. 12. ~ 23.: 연도 없는 시작에 일만 적은 끝. 끝(마감)의 해를 규칙으로 정하고 시작을 맞춘다
+            month, start_day = month_day
+            end_month = month if day >= start_day else month % 12 + 1
+            ends = _with_year(end_month, day, posted_on)
+            if ends:
+                aligned = _start_for(month, start_day, ends[0])
+                found.difference_update(starts)
+                found.update([ends[0]] + ([aligned] if aligned else []))
+            continue
+        for start in starts:
+            end = None
+            if day >= start.day:
+                try:
+                    end = date(start.year, start.month, day)
+                except ValueError:
+                    end = None
+            else:
+                end = _next_month_day(start, day)
+            if end:
+                found.add(end)
+    return found
+
+
+def _year_is_consistent(quote: str, value: date, posted_on: date | None) -> bool:
+    """값의 연도가 공지와 어긋나지 않는지 본다(명세 3절 9번 C).
+
+    인용 안의 날짜만 보고, 확실할 때만 통과시킨다(본문 다른 곳에 적힌 지난해 날짜가 끼어들지 않게).
+    1. 인용에 이 월·일이 연도와 함께 적혀 있으면, 값의 연도가 그중 하나여야 한다(작성일 없이도 본다).
+    2. 인용 어디에든 연도 표기(_YEAR_TEXT)가 있으면, 값의 연도가 그 월·일 바로 앞에 적혀 있을 때만 통과시킨다.
+       작성일로 추정한 해는 쓰지 않는다(다른 해가 적힌 인용에서 추정한 해가 통과하지 않게).
+    3. 인용에 연도가 없으면, 연도 규칙(_with_year·_start_for)으로 채운 연도여야 한다. 같은 월·일에 해가 둘 이상 나오면
+       어느 쪽인지 알 수 없으므로 통과시키지 않는다.
+    4. 인용에서 그 월·일을 읽지 못했으면(읽지 못한 표기, 목록 번호 때문에 잘못 읽은 경우) 값의 월·일에 연도 규칙을 바로 적용한다.
+    """
+    same = lambda found: {d for d in found if (d.month, d.day) == (value.month, value.day)}
+    in_quote = same(body_dates(quote, None))  # 작성일 없이 뽑으면 연도가 적힌 날짜만 나온다
+    if in_quote:
+        return value in in_quote
+    text = unicodedata.normalize("NFKC", quote)
+    resolved = same(body_dates(quote, posted_on)) if posted_on is not None else set()
+    if _YEAR_TEXT.search(text):
+        # 연도가 적힌 인용: 값의 연도가 그 월·일 바로 앞에 적혀 있을 때만 통과시킨다(26.10.31, '26. 10. 31., 2026. 10. 31.).
+        # 작성일로 추정한 해는 쓰지 않는다. 두 자리 연도 앞에 다른 날짜가 붙어 있으면(10.26/11.6의 26) 연도가 아니다.
+        written = (
+            rf"(?<!\d)(?<!\d[./])(?<!\d[./]\s)(?<!월)(?<!월\s)(?:{value.year}|['’‘]?{value.year % 100:02d})"
+            rf"\s*[./년-]\s*0?{value.month}\s*(?:월|[./-])\s*0?{value.day}(?!\d)"
+        )
+        return re.search(written, text) is not None
+    if posted_on is None:
+        return True
+    if len(resolved) > 1:
+        return False
+    if resolved:
+        return value in resolved
+    # 인용에서 그 월·일을 읽지 못했으면(읽지 못한 표기, 목록 번호 때문에 잘못 읽은 경우) 값의 월·일에 연도 규칙을 바로 적용한다
+    expected = _with_year(value.month, value.day, posted_on)
+    return not expected or value in expected
 
 
 def _evidence(condition: _Evidence, source: Source, note: str = "") -> str:
@@ -281,7 +561,7 @@ def _membership(
     )
 
 
-def _date(name: str, condition: DateCondition, today: date, body: str) -> Reason:
+def _date(name: str, condition: DateCondition, today: date, body: str, posted_on: date | None = None) -> Reason:
     if condition.value is None:
         return Reason(field=name, result="unknown", source="missing", evidence="공지에서 찾지 못했습니다.")
     source = _source(condition, body)
@@ -294,12 +574,27 @@ def _date(name: str, condition: DateCondition, today: date, body: str) -> Reason
         )
     # 본문에 있는 인용이라도 그 안에 이 날짜가 없으면 다른 날짜를 근거로 댄 것이다.
     # 이미지에서 읽은 값은 본문 근거가 없으므로 대조하지 않는다.
-    if source == "text_quote" and not _quote_has_date(condition.quote or "", condition.value):
+    quote = condition.quote or ""
+    # 인용이 본문에 나온 자리마다 주변 글과 함께 본다. 같은 인용이 여러 번 나오면 어느 자리인지 모르므로 모두에서 맞아야 한다.
+    places = _quote_places(quote, body) if source == "text_quote" else []
+    # 추출기(body_dates)가 읽어 낸 날짜는 통과 근거로 쓰지 않는다. 추출기가 사람 수·일수·시각을 날짜로 잘못 읽어도
+    # 그 날짜가 근거로 통과하지 않게, 월·일은 인용에 직접 적혀 있어야 한다(추출기는 아래 연도 확인에만 쓴다).
+    if source == "text_quote" and not (
+        places and all(_quote_has_date_at(text, start, end, condition.value) for text, start, end, _ in places)
+    ):
         return Reason(
             field=name,
             result="unknown",
             source="unverified_quote",
             evidence="근거 인용에 이 날짜가 들어 있지 않아 판정에 쓰지 않았습니다.",
+        )
+    # 연도 확인(명세 3절 9번 C). 월·일은 위 B가 인용에서 확인했으니, 여기서는 연도만 본다.
+    if source == "text_quote" and not all(_year_is_consistent(around, condition.value, posted_on) for *_, around in places):
+        return Reason(
+            field=name,
+            result="unknown",
+            source="unverified_quote",
+            evidence="날짜의 연도가 공지에 적힌 연도(또는 공지 작성일 기준 연도)와 맞지 않아 판정에 쓰지 않았습니다.",
         )
     if name == "apply_start":
         result: Result = "not_yet" if condition.value > today else "match"
@@ -333,7 +628,7 @@ def evaluate(
 ) -> Verdict:
     """프로필과 추출값으로 공지 해당 여부를 판정한다.
 
-    posted_on(공지 작성일)은 날짜 교차 검증에서 연도를 보완할 때 쓸 자리다. 아직 쓰지 않는다.
+    posted_on(공지 작성일)이 있으면 인용 안 연도 없는 날짜의 연도 보완에 쓴다(명세 3절 9번 C). 없으면 인용에 적힌 연도만 대조한다.
     """
     # 대상이 첨부나 다른 공지에 있을 수 있으면 추정하지 않는다(명세 3절 11번).
     elsewhere = extraction.refers_elsewhere
@@ -364,8 +659,8 @@ def evaluate(
             "departments", extraction.departments, profile.department, DEPARTMENT_NAMES, body, assume_departments
         ),
         _membership("statuses", extraction.statuses, profile.status, STATUSES, body, enrolled),
-        _date("apply_start", extraction.apply_start, today, body),
-        _date("apply_end", extraction.apply_end, today, body),
+        _date("apply_start", extraction.apply_start, today, body, posted_on),
+        _date("apply_end", extraction.apply_end, today, body, posted_on),
     ]
     judged = [r for r in reasons if r.field in _JUDGED]
     # 내용 없는 조건(공백)은 학생에게 전할 것이 없으므로 판정에서 뺀다.
