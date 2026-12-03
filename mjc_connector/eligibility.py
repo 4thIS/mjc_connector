@@ -194,12 +194,16 @@ _DATE_IN_TEXT = re.compile(
 )
 # 기간의 끝을 일만 적은 표기: 2026. 1. 12.(월) ~ 23.(금) → 앞 날짜와 같은 달(끝 일이 시작 일보다 작으면 다음 달)
 _RANGE_END_DAY = re.compile(
-    r"\.?\s*(?:\([^)]*\))?\s*(?:(?:오전|오후)\s*)?(?:\d{1,2}\s*시(?:\s*\d{1,2}\s*분)?\s*|\d{1,2}:\d{2}\s*)?"
-    # 끝 일 뒤에는 '일', 요일 괄호('(금)'), 또는 마침표와 줄 끝만 온다. 맨 숫자('~ 20(명', 줄 끝 '- 20')는 사람 수 같은
-    # 다른 수일 수 있어 받지 않는다. '- 2. 대상'의 2.는 목록 번호라 받지 않는다
-    r"(?:(?:[~∼〜]|\s*[-–]\s*)\s*(\d{1,2})(?!\d)\s*(?:일|\.?\s*\(\s*[월화수목금토일]|\.(?=[ \t]*(?:\n|$)))"
-    # 10.26-30: 기호에 바로 붙고 줄이 끝나는 맨 숫자는 압축한 기간 표기로 본다(띄어 쓴 '10.15 - 20'은 받지 않는다)
-    r"|[~∼〜\-–](\d{1,2})(?=[ \t]*(?:\n|$)))"
+    # 같은 줄 안에서만 본다(다음 줄의 '- 5(목)' 글머리를 기간 끝으로 읽지 않게)
+    r"\.?[ \t]*(?:\([^)\n]*\))?[ \t]*(?:(?:오전|오후)[ \t]*)?"
+    r"(?P<time>\d{1,2}[ \t]*시(?:[ \t]*\d{1,2}[ \t]*분)?[ \t]*|\d{1,2}:\d{2}[ \t]*)?"
+    # 끝 일 뒤에는 '일'(3일간·5일 이내 같은 일수는 제외), 요일 한 글자 괄호('(금)'), 또는 마침표와 줄 끝만 온다.
+    # '~ 20(일반', 줄 끝 '- 20' 같은 맨 숫자는 사람 수 같은 다른 수일 수 있어 받지 않는다. '- 2. 대상'의 2.는 목록 번호다
+    r"(?:(?:[~∼〜]|[ \t]*[-–][ \t]*)[ \t]*(?P<day>\d{1,2})(?!\d)[ \t]*"
+    r"(?:일(?![ \t]*(?:간|이내|안|동안|전|후|째|이상|이하))|\.?[ \t]*\([ \t]*[월화수목금토일][ \t]*\)|\.(?=[ \t]*(?:\n|$)))"
+    # 10.26-30: 기호에 바로 붙고 줄이 끝나는 맨 숫자는 압축한 기간 표기로 본다. 시각 뒤('14:00~16')는 끝 시라 받지 않는다
+    r"|(?(time)(?!)|[~∼〜\-–](?P<bare>\d{1,2})(?=[ \t]*(?:\n|$)))"
+    r")"
 )
 
 
@@ -262,12 +266,24 @@ def body_dates(body: str, posted_on: date | None) -> set[date]:
         starts: list[date] = []
         explicit = False  # 연도를 본문에서 읽었나
         month_day = (a, b)
+        # 앞 날짜와 기간 기호로 이어져 있나. 같은 줄 안에서만 본다(따로 적힌 글머리 항목을 한 기간으로 묶지 않게)
+        gap = text[previous[0]:match.start()] if previous else ""
+        is_range = (
+            bool(previous) and len(gap) <= 20 and "\n" not in gap
+            and re.fullmatch(r"[ \t.()\w:]*(?:[~∼〜]|[-–])[ \t]*", gap) is not None
+        )
         if year_text and (len(year_text) == 4 or year_text.startswith("'")):
             try:
                 starts = [date(int(year_text.lstrip("'")) % 100 + 2000 if len(year_text.lstrip("'")) == 2 else int(year_text), a, b)]
             except ValueError:
                 starts = []
             explicit = bool(starts)
+            # 3. 2. ~ 2026. 12. 31.: 연도 없는 시작일을 연도가 적힌 마감의 해에 맞춘다
+            if explicit and is_range and previous[4]:
+                aligned = _start_for(*previous[3], starts[0])
+                found.difference_update(previous[1])
+                if aligned:
+                    found.add(aligned)
         elif year_text:  # 두 자리 수가 앞에 붙음: 연도일 수도, 월일 수도 있다
             year = int(year_text) + 2000
             if posted_on is not None and abs(year - posted_on.year) <= 1:
@@ -281,8 +297,6 @@ def body_dates(body: str, posted_on: date | None) -> set[date]:
                 starts = _with_year(*month_day, posted_on)
         else:
             starts = _with_year(a, b, posted_on)
-            gap = text[previous[0]:match.start()] if previous else ""
-            is_range = bool(previous) and len(gap) <= 20 and re.fullmatch(r"[\s.()\w:]*(?:[~∼〜]|[-–])\s*", gap) is not None
             # 2026.9.23.(수) ~ 10.31.: 기간 앞 날짜에 연도가 적혀 있으면 끝도 그 해(끝이 앞서면 다음 해)로만 본다
             if is_range and previous[2]:
                 carried = []
@@ -305,7 +319,7 @@ def body_dates(body: str, posted_on: date | None) -> set[date]:
         tail = _RANGE_END_DAY.match(text, match.end())
         if not tail:
             continue
-        day = int(tail.group(1) or tail.group(2))
+        day = int(tail.group("day") or tail.group("bare"))
         if yearless:
             # 1. 12. ~ 23.: 연도 없는 시작에 일만 적은 끝. 끝(마감)의 해를 규칙으로 정하고 시작을 맞춘다
             month, start_day = month_day
@@ -345,7 +359,11 @@ def _year_is_consistent(quote: str, value: date, posted_on: date | None) -> bool
     if posted_on is None:
         return True
     resolved = same(body_dates(quote, posted_on))
-    return not resolved or value in resolved
+    if resolved:
+        return value in resolved
+    # 인용에서 그 월·일을 읽지 못했으면(읽지 못한 표기, 목록 번호 때문에 잘못 읽은 경우) 값의 월·일에 연도 규칙을 바로 적용한다
+    expected = _with_year(value.month, value.day, posted_on)
+    return not expected or value in expected
 
 
 def _evidence(condition: _Evidence, source: Source, note: str = "") -> str:
@@ -463,9 +481,9 @@ def _date(name: str, condition: DateCondition, today: date, body: str, posted_on
     # 본문에 있는 인용이라도 그 안에 이 날짜가 없으면 다른 날짜를 근거로 댄 것이다.
     # 이미지에서 읽은 값은 본문 근거가 없으므로 대조하지 않는다.
     quote = condition.quote or ""
-    if source == "text_quote" and not (
-        _quote_has_date(quote, condition.value) or condition.value in body_dates(quote, posted_on)
-    ):
+    # 추출기(body_dates)가 읽어 낸 날짜는 통과 근거로 쓰지 않는다. 추출기가 사람 수·일수·시각을 날짜로 잘못 읽어도
+    # 그 날짜가 근거로 통과하지 않게, 월·일은 인용에 직접 적혀 있어야 한다(추출기는 아래 연도 확인에만 쓴다).
+    if source == "text_quote" and not _quote_has_date(quote, condition.value):
         return Reason(
             field=name,
             result="unknown",

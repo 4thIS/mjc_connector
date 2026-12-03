@@ -682,14 +682,15 @@ def test_t16f2_past_year_elsewhere_in_body_does_not_rescue_a_wrong_year():
     assert _reason(v, "apply_end").source == "unverified_quote"
 
 
-def test_t16e_day_only_range_end_is_judged_possible():
+def test_t16e_day_only_range_end_needs_the_month_in_the_quote():
+    # 인용에 마감의 월·일이 직접 없으면 추출기가 읽어 내도 근거로 쓰지 않는다(추출기의 오독이 통과 근거가 되지 않게)
     body = BODY + " 접수기간 : 2027. 1. 12.(월) ~ 23.(금)"
     v = evaluate(
         parse_profile(PROFILE),
         _extraction(apply_end={"value": "2027-01-23", "quote": "2027. 1. 12.(월) ~ 23.(금)"}, apply_start={"value": None}),
         body, date(2027, 1, 15), posted_on=date(2027, 1, 5),
     )
-    assert _reason(v, "apply_end").source == "text_quote" and v.verdict == "가능"
+    assert _reason(v, "apply_end").source == "unverified_quote" and v.verdict == "확인 필요"
 
 
 
@@ -749,3 +750,61 @@ def test_bare_number_after_a_range_mark_is_not_a_date(text):
 @pytest.mark.parametrize("text", ["접수 10.15 ~ 20.(화)", "접수 10.15 ~ 20일", "접수 10.15 ~ 20." + chr(10) + "문의"])
 def test_day_with_weekday_or_unit_after_a_range_mark_is_a_date(text):
     assert {d.isoformat() for d in body_dates(text, date(2026, 10, 1))} == {"2026-10-15", "2026-10-20"}
+
+
+# --- 추출기가 지어낸 날짜는 근거가 되지 않는다(B는 인용 안의 월·일만 본다) ---
+
+
+@pytest.mark.parametrize(
+    "quote, value",
+    [
+        ("신청 10.15 ~ 20(일반 10명)", "2026-10-20"),
+        ("10.15 - 3일간 운영", "2026-11-03"),
+        ("마감 10.31.(금)" + chr(10) + "- 5(목) 면접", "2026-11-05"),
+        ("접수 10.15(목) 14:00~16", "2026-10-16"),
+    ],
+)
+def test_dates_not_written_in_the_quote_are_not_trusted(quote, value):
+    v = evaluate(
+        parse_profile(PROFILE),
+        _extraction(apply_start={"value": None}, apply_end={"value": value, "quote": quote}),
+        quote + " 대상: 전 학과 2학년 재학생.", date(2026, 10, 2), posted_on=date(2026, 10, 1),
+    )
+    assert _reason(v, "apply_end").source == "unverified_quote"
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("신청 10.15 ~ 20(일반 10명)", {"2026-10-15"}),
+        ("10.15 - 3일간 운영", {"2026-10-15"}),
+        ("마감 10.15 ~ 20일 이내 발표", {"2026-10-15"}),
+        ("마감 10.31.(금)" + chr(10) + "- 5(목) 면접", {"2026-10-31"}),
+        ("접수 10.15(목) 14:00~16", {"2026-10-15"}),
+    ],
+)
+def test_extractor_does_not_make_up_range_ends(text, expected):
+    assert {d.isoformat() for d in body_dates(text, date(2026, 10, 1))} == expected
+
+
+def _year_ok(quote, value, posted):
+    from mjc_connector.eligibility import _year_is_consistent
+
+    return _year_is_consistent(quote, date.fromisoformat(value), posted)
+
+
+def test_misread_quote_still_checks_the_year_by_the_rule():
+    # '10. 11.6'(10번 항목)에서 날짜를 잘못 읽어도 값의 월·일에 연도 규칙을 적용해 틀린 연도를 잡는다
+    assert not _year_ok("10. 11.6 마감", "2025-11-06", date(2026, 10, 1))
+    assert _year_ok("10. 11.6 마감", "2026-11-06", date(2026, 10, 1))
+
+
+def test_bullets_on_separate_lines_are_not_one_range():
+    quote = "- 3. 2. 개강" + chr(10) + "- 1. 10. 신청 마감"
+    assert _year_ok(quote, "2027-03-02", date(2026, 12, 1))
+    assert not _year_ok(quote, "2026-03-02", date(2026, 12, 1))
+
+
+def test_yearless_start_follows_a_deadline_with_a_year():
+    assert _year_ok("3. 2. ~ 2026. 12. 31.", "2026-03-02", date(2026, 5, 1))
+    assert not _year_ok("3. 2. ~ 2026. 12. 31.", "2027-03-02", date(2026, 5, 1))
