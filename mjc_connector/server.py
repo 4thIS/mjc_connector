@@ -86,7 +86,8 @@ def build(with_calendar: bool = False) -> MCPServer:
         "mjc-connector",
         title=SERVICE_TITLE,
         description=DISCLAIMER,
-        instructions=instructions(),
+        # 설문은 알파 참가자용이라, 시연 관람객 응답이 섞이지 않게 시연 서버 안내문에는 설문 주소를 넣지 않는다.
+        instructions=instructions("" if with_calendar else None),
         extensions=[notice_image.apps],
     )
     notices.register(server)

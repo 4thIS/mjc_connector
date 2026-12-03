@@ -56,6 +56,13 @@ def test_survey_instructions_only_when_url_is_set():
     assert "안내한다" not in text and "한 번만" not in text and "불편" not in text
 
 
+def test_survey_address_is_given_only_on_the_public_address(monkeypatch):
+    """알파 설문에 시연 관람객 응답이 섞이지 않게 시연 서버 안내문에는 설문 주소를 넣지 않는다."""
+    monkeypatch.setenv("MJC_SURVEY_URL", "https://forms.example/abc")
+    assert "https://forms.example/abc" in server.build().instructions
+    assert "https://forms.example/abc" not in server.build(with_calendar=True).instructions
+
+
 def test_tools_are_instrumented():
     from mjc_connector import usage
 
