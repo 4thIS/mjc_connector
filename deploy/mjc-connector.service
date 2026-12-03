@@ -18,6 +18,8 @@ Environment=MJC_REQUEST_LOG=/var/cache/mjc/requests.jsonl
 # 시험 운영(알파·베타) 기간에만 켜는 값은 서버의 이 파일에 적는다. 없으면 기록·설문 안내가 꺼진다.
 #   MJC_USAGE_LOG=/var/cache/mjc/usage.jsonl
 #   MJC_SURVEY_URL=https://...
+# 시연 주소(학사일정 포함)는 학술제·본선 시연 동안에만 이 파일에 경로를 적어 연다. 경로 값은 리포에 적지 않는다.
+#   MJC_DEMO_PATH=/<추측하기 어려운 값>/mcp
 EnvironmentFile=-/etc/mjc-connector.env
 # 권한 줄이기: 시스템 파일은 읽기 전용, 쓸 수 있는 곳은 캐시 폴더뿐
 NoNewPrivileges=yes

@@ -4,11 +4,12 @@ import asyncio
 import subprocess
 import sys
 
+import pytest
 from mcp.client import Client
 
 from mjc_connector import server
 
-# 도서관 좌석은 이용 불가(좌석 시스템 쪽 요청), 학사일정은 담당 부서 허락 전까지 등록하지 않는다.
+# 공개 주소의 도구. 도서관 좌석은 이용 불가(좌석 시스템 쪽 요청), 학사일정은 시연 주소에만 둔다.
 EXPECTED_TOOLS = {
     "search_notices",
     "get_notice",
@@ -96,6 +97,52 @@ def test_server_title_and_description_show_the_entry_and_disclaimer():
 def test_every_tool_is_limited_per_call():
     for tool in server.mcp._tool_manager.list_tools():
         assert getattr(tool.fn, "_mjc_request_budget", False), tool.name
+
+
+def _tool_names(mcp) -> set[str]:
+    async def names():
+        async with Client(mcp) as client:
+            return {tool.name for tool in (await client.list_tools()).tools}
+
+    return asyncio.run(names())
+
+
+def test_demo_server_adds_only_the_calendar():
+    """학사일정은 학교가 시연에 한해 허락했으므로 시연 전용 서버에만 둔다."""
+    assert _tool_names(server.demo) == EXPECTED_TOOLS | {"get_academic_calendar"}
+
+
+def test_demo_tools_are_limited_and_instrumented():
+    for tool in server.demo._tool_manager.list_tools():
+        assert getattr(tool.fn, "_mjc_request_budget", False), tool.name
+        assert getattr(tool.fn, "__wrapped__", None) is not None, tool.name
+
+
+def _paths(app) -> set[str]:
+    return {route.path for route in app.routes}
+
+
+def test_demo_path_is_opened_only_when_set():
+    assert _paths(server.app("")) == {"/mcp"}
+    assert _paths(server.app("/d3m0-example/mcp")) == {"/mcp", "/d3m0-example/mcp"}
+
+
+@pytest.mark.parametrize("bad", ["/mcp", "no-slash/mcp"])
+def test_demo_path_must_differ_from_the_public_path(bad):
+    with pytest.raises(ValueError):
+        server.app(bad)
+
+
+def test_each_path_lists_its_own_tools():
+    from starlette.testclient import TestClient
+
+    headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    with TestClient(server.app("/d3m0-example/mcp"), base_url="http://127.0.0.1:8001") as client:
+        public = client.post("/mcp", json=body, headers=headers).json()["result"]["tools"]
+        demo = client.post("/d3m0-example/mcp", json=body, headers=headers).json()["result"]["tools"]
+    assert {t["name"] for t in public} == EXPECTED_TOOLS
+    assert {t["name"] for t in demo} == EXPECTED_TOOLS | {"get_academic_calendar"}
 
 
 def test_budget_wrapper_blocks_the_third_school_request():
