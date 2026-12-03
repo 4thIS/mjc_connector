@@ -4,11 +4,12 @@ import asyncio
 import subprocess
 import sys
 
+import pytest
 from mcp.client import Client
 
 from mjc_connector import server
 
-# 도서관 좌석은 이용 불가(좌석 시스템 쪽 요청), 학사일정은 담당 부서 허락 전까지 등록하지 않는다.
+# 공개 주소의 도구. 도서관 좌석은 이용 불가(좌석 시스템 쪽 요청), 학사일정은 시연 주소에만 둔다.
 EXPECTED_TOOLS = {
     "search_notices",
     "get_notice",
@@ -55,6 +56,13 @@ def test_survey_instructions_only_when_url_is_set():
     assert "안내한다" not in text and "한 번만" not in text and "불편" not in text
 
 
+def test_survey_address_is_given_only_on_the_public_address(monkeypatch):
+    """알파 설문에 시연 관람객 응답이 섞이지 않게 시연 서버 안내문에는 설문 주소를 넣지 않는다."""
+    monkeypatch.setenv("MJC_SURVEY_URL", "https://forms.example/abc")
+    assert "https://forms.example/abc" in server.build().instructions
+    assert "https://forms.example/abc" not in server.build(with_calendar=True).instructions
+
+
 def test_tools_are_instrumented():
     from mjc_connector import usage
 
@@ -96,6 +104,81 @@ def test_server_title_and_description_show_the_entry_and_disclaimer():
 def test_every_tool_is_limited_per_call():
     for tool in server.mcp._tool_manager.list_tools():
         assert getattr(tool.fn, "_mjc_request_budget", False), tool.name
+
+
+def _tool_names(mcp) -> set[str]:
+    async def names():
+        async with Client(mcp) as client:
+            return {tool.name for tool in (await client.list_tools()).tools}
+
+    return asyncio.run(names())
+
+
+def test_demo_server_adds_only_the_calendar():
+    """학사일정은 학교가 시연에 한해 허락했으므로 시연 전용 서버에만 둔다."""
+    assert _tool_names(server.demo) == EXPECTED_TOOLS | {"get_academic_calendar"}
+
+
+def test_demo_tools_are_limited_per_call():
+    for tool in server.demo._tool_manager.list_tools():
+        assert getattr(tool.fn, "_mjc_request_budget", False), tool.name
+
+
+def test_only_the_public_address_is_recorded_in_usage_stats(monkeypatch):
+    """시연 호출이 학생 시험 운영 통계에 섞이지 않게 시연 서버에는 사용 기록을 달지 않는다."""
+    from mjc_connector import usage
+
+    written = []
+    monkeypatch.setattr(usage, "_write", written.append)
+    server.mcp._tool_manager.get_tool("list_departments").fn()
+    server.demo._tool_manager.get_tool("list_departments").fn()
+    assert [entry["tool"] for entry in written] == ["list_departments"]
+
+
+def _paths(app) -> set[str]:
+    return {route.path for route in app.routes}
+
+
+KEY = "0123456789abcdef0123456789abcdef"  # 시험용 키(openssl rand -hex 16 형식)
+
+
+def test_demo_address_is_opened_only_when_the_key_is_set():
+    assert _paths(server.app("")) == {"/mcp"}
+    assert _paths(server.app(KEY)) == {"/mcp", f"/{KEY}/mcp"}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["/mcp", "mcp", "..", "short", KEY[:-1], KEY + "0", KEY.upper(), KEY[:-2] + "/.", "{x}" + KEY[3:], KEY[:-1] + " "],
+)
+def test_bad_demo_key_keeps_the_public_address_running(bad, caplog):
+    """시연 경로를 잘못 적어도 알파 주소(/mcp)는 멈추지 않는다. 시연 주소만 열지 않고 경고를 남긴다."""
+    with caplog.at_level("WARNING"):
+        assert _paths(server.app(bad)) == {"/mcp"}
+    assert "MJC_DEMO_KEY" in caplog.text and bad.strip() not in caplog.text
+
+
+def test_an_app_keeps_working_after_another_app_is_built():
+    from starlette.testclient import TestClient
+
+    first = server.app("")
+    server.app("")
+    headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+    with TestClient(first, base_url="http://127.0.0.1:8001") as client:
+        response = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers=headers)
+    assert response.status_code == 200
+
+
+def test_each_path_lists_its_own_tools():
+    from starlette.testclient import TestClient
+
+    headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    with TestClient(server.app(KEY), base_url="http://127.0.0.1:8001") as client:
+        public = client.post("/mcp", json=body, headers=headers).json()["result"]["tools"]
+        demo = client.post(f"/{KEY}/mcp", json=body, headers=headers).json()["result"]["tools"]
+    assert {t["name"] for t in public} == EXPECTED_TOOLS
+    assert {t["name"] for t in demo} == EXPECTED_TOOLS | {"get_academic_calendar"}
 
 
 def test_budget_wrapper_blocks_the_third_school_request():
