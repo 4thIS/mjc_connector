@@ -870,3 +870,33 @@ def test_range_end_takes_a_two_digit_year_written_on_the_start():
     quote = "신청 접수 기간 : 26.8.12.(수) 9시∼9.9.(수) 18시"
     assert _year_ok(quote, "2026-09-09", date(2026, 8, 1))
     assert not _year_ok(quote, "2027-09-09", date(2026, 8, 1))
+
+
+@pytest.mark.parametrize(
+    "quote, value",
+    [
+        ("주 4.5일제", "2027-04-05"),
+        ("1.2학년 재학생", "2027-01-02"),
+        ("첨부파일 10.5MB 이하", "2026-10-05"),
+        ("2-3학년", "2027-02-03"),
+        ("3-1반", "2027-03-01"),
+        ("2. 1학기", "2027-02-01"),
+        ("경쟁률 3.2:1", "2027-03-02"),
+        ("무게 2.5kg", "2027-02-05"),
+        ("길이 3.5mm", "2027-03-05"),
+    ],
+)
+def test_more_numbers_with_units_are_not_month_day(quote, value):
+    from mjc_connector.eligibility import _quote_has_date
+
+    assert not _quote_has_date(quote, date.fromisoformat(value))
+
+
+@pytest.mark.parametrize("quote", ["’25 11.6 마감", "‘25 11.6", "25학년도 2학기 11.6 마감", "25년도 11.6 마감"])
+def test_more_written_year_forms_block_a_guessed_year(quote):
+    assert not _year_ok(quote, "2026-11-06", date(2026, 10, 1))
+
+
+def test_typographic_apostrophe_year_written_on_the_date_passes():
+    assert _year_ok("’26. 10. 31.(금) 마감", "2026-10-31", date(2026, 10, 1))
+    assert not _year_ok("’26. 10. 31.(금) 마감", "2025-10-31", date(2026, 10, 1))
