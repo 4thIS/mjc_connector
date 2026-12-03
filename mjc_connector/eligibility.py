@@ -9,7 +9,7 @@ evaluate()는 네트워크를 쓰지 않는 순수 함수다. 프로필은 인�
 
 import re
 import unicodedata
-from datetime import date
+from datetime import date, timedelta
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, ValidationError
@@ -195,29 +195,45 @@ _DATE_IN_TEXT = re.compile(
 # 기간의 끝을 일만 적은 표기: 2026. 1. 12.(월) ~ 23.(금) → 앞 날짜와 같은 달(끝 일이 시작 일보다 작으면 다음 달)
 _RANGE_END_DAY = re.compile(
     r"\.?\s*(?:\([^)]*\))?\s*(?:(?:오전|오후)\s*)?(?:\d{1,2}\s*시(?:\s*\d{1,2}\s*분)?\s*|\d{1,2}:\d{2}\s*)?"
-    # 끝 일 뒤에는 '일', '(', 또는 줄 끝(마침표 뒤 줄 끝 포함)만 온다. '- 2. 대상'의 2.는 목록 번호라 받지 않는다
-    r"(?:[~∼〜]|\s*[-–]\s*)\s*(\d{1,2})(?!\d)\s*(?:일|\.?\s*\(|\.?(?=[ \t]*(?:\n|$)))"
+    # 끝 일 뒤에는 '일', 요일 괄호('(금)'), 또는 마침표와 줄 끝만 온다. 맨 숫자('~ 20(명', 줄 끝 '- 20')는 사람 수 같은
+    # 다른 수일 수 있어 받지 않는다. '- 2. 대상'의 2.는 목록 번호라 받지 않는다
+    r"(?:(?:[~∼〜]|\s*[-–]\s*)\s*(\d{1,2})(?!\d)\s*(?:일|\.?\s*\(\s*[월화수목금토일]|\.(?=[ \t]*(?:\n|$)))"
+    # 10.26-30: 기호에 바로 붙고 줄이 끝나는 맨 숫자는 압축한 기간 표기로 본다(띄어 쓴 '10.15 - 20'은 받지 않는다)
+    r"|[~∼〜\-–](\d{1,2})(?=[ \t]*(?:\n|$)))"
 )
 
 
-def _with_year(month: int, day: int, posted_on: date | None) -> list[date]:
-    """연도 없는 월·일의 후보. 작성일 89일 전부터 275일 뒤까지(365일)에 드는 해 하나를 넣는다.
+# 마감이 작성일보다 이만큼 앞서도 그해로 본다(마감 직후에 올라오는 공지).
+_DEADLINE_GRACE_DAYS = 30
 
-    창을 1년보다 짧게 두어 월·일마다 해가 하나만 나오게 한다(두 해가 다 후보면 틀린 연도가 통과한다).
-    공지는 대개 앞으로의 기간을 알리므로 뒤쪽 창을 길게, 기간 중·마감 뒤에 올라온 경우를 위해 앞쪽 창을 짧게 둔다.
-    해를 넘기는 기간(12월 작성·1월 마감, 1월 작성·12월 시작)도 들어간다. 창 밖의 해는 넣지 않아 틀린 연도는 걸린다.
+
+def _with_year(month: int, day: int, posted_on: date | None) -> list[date]:
+    """연도 없는 마감(또는 날짜 하나)의 해: 작성일 30일 전 이후가 되는 가장 이른 해 하나(명세 3절 9번 C).
+
+    공지는 대개 아직 끝나지 않은 기간을 알린다. 해가 하나만 나오므로 틀린 연도는 걸린다.
+    마감이 30일 넘게 지난 기간을 다시 적은 공지(결과 발표 등)는 다음 해로 읽히는 한계가 있다.
+    기간의 시작일은 이 함수로 따로 정하지 않고 마감의 해에 맞춘다(_start_for).
     """
     if posted_on is None:
         return []
-    out = []
-    for year in (posted_on.year - 1, posted_on.year, posted_on.year + 1):
+    earliest = posted_on - timedelta(days=_DEADLINE_GRACE_DAYS)
+    for year in (posted_on.year - 1, posted_on.year, posted_on.year + 1, posted_on.year + 2):
         try:
             value = date(year, month, day)
         except ValueError:
             continue
-        if -89 <= (value - posted_on).days <= 275:
-            out.append(value)
-    return out
+        if value >= earliest:
+            return [value]
+    return []
+
+
+def _start_for(month: int, day: int, end: date) -> date | None:
+    """기간 시작일을 마감의 해에 맞춘다. 시작 월·일이 마감보다 뒤면 해를 걸친 기간이라 전해로 본다."""
+    year = end.year if (month, day) <= (end.month, end.day) else end.year - 1
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return None
 
 
 def _next_month_day(start: date, day: int) -> date | None:
@@ -233,17 +249,19 @@ def body_dates(body: str, posted_on: date | None) -> set[date]:
 
     - 연도가 적힌 날짜는 그 연도로 본다. 두 자리 연도(26.8.12.)는 작성일 앞뒤 1년 안일 때만 연도로 읽는다.
       그 밖이면(10. 31. 18:00, 11.6. 9시처럼 시각이 붙은 경우) 앞의 두 수를 월·일로 읽는다.
-    - 연도가 없으면 작성일 89일 전부터 275일 뒤까지에 드는 해를 후보로 넣는다(_with_year).
+    - 연도가 없으면 마감이 작성일 30일 전 이후인 가장 이른 해로 보고(_with_year), 기간의 시작일은 그 마감의 해에 맞춘다(_start_for).
       작성일이 없으면 연도 없는 날짜는 넣지 않는다. 있을 수 없는 날짜(13월, 2월 30일)는 버린다.
     """
     found: set[date] = set()
     text = unicodedata.normalize("NFKC", body)
-    previous: tuple[int, list[date], bool] | None = None  # (끝 위치, 날짜들, 연도가 적혀 있었나): 기간 끝이 연도를 이어받는 데 쓴다
+    # 앞 날짜: (끝 위치, 날짜들, 연도가 적혀 있었나, 월·일, 연도를 규칙으로 정했나). 기간 끝·시작의 연도를 맞추는 데 쓴다
+    previous: tuple[int, list[date], bool, tuple[int, int], bool] | None = None
     for match in _DATE_IN_TEXT.finditer(text):
         year_text = match.group(1) or match.group(3)
         a, b = int(match.group(2) or match.group(4)), int(match.group(5))
         starts: list[date] = []
         explicit = False  # 연도를 본문에서 읽었나
+        month_day = (a, b)
         if year_text and (len(year_text) == 4 or year_text.startswith("'")):
             try:
                 starts = [date(int(year_text.lstrip("'")) % 100 + 2000 if len(year_text.lstrip("'")) == 2 else int(year_text), a, b)]
@@ -259,11 +277,14 @@ def body_dates(body: str, posted_on: date | None) -> set[date]:
                 except ValueError:
                     starts = []
             if not starts:
-                starts = _with_year(int(year_text), a, posted_on)
+                month_day = (int(year_text), a)
+                starts = _with_year(*month_day, posted_on)
         else:
             starts = _with_year(a, b, posted_on)
+            gap = text[previous[0]:match.start()] if previous else ""
+            is_range = bool(previous) and len(gap) <= 20 and re.fullmatch(r"[\s.()\w:]*(?:[~∼〜]|[-–])\s*", gap) is not None
             # 2026.9.23.(수) ~ 10.31.: 기간 앞 날짜에 연도가 적혀 있으면 끝도 그 해(끝이 앞서면 다음 해)로만 본다
-            if previous and previous[2] and re.fullmatch(r"[\s.()\w:]*(?:[~∼〜]|[-–])\s*", text[previous[0]:match.start()]) and len(text[previous[0]:match.start()]) <= 20:
+            if is_range and previous[2]:
                 carried = []
                 for prev in previous[1]:
                     year = prev.year + (1 if (a, b) < (prev.month, prev.day) else 0)
@@ -272,22 +293,40 @@ def body_dates(body: str, posted_on: date | None) -> set[date]:
                     except ValueError:
                         pass
                 starts = carried or starts
+            # 9. 1. ~ 12. 31.: 연도 없는 기간은 마감(이 날짜)의 해로 정하고 시작일을 그 해에 맞춘다(규칙 라)
+            elif is_range and previous[4] and starts:
+                aligned = _start_for(*previous[3], starts[0])
+                found.difference_update(previous[1])
+                if aligned:
+                    found.add(aligned)
+        yearless = not explicit and bool(starts) and starts == _with_year(*month_day, posted_on)
         found.update(starts)
-        previous = (match.end(), starts, explicit)
+        previous = (match.end(), starts, explicit, month_day, yearless)
         tail = _RANGE_END_DAY.match(text, match.end())
-        if tail:
-            day = int(tail.group(1))
-            for start in starts:
-                end = None
-                if day >= start.day:
-                    try:
-                        end = date(start.year, start.month, day)
-                    except ValueError:
-                        end = None
-                else:
-                    end = _next_month_day(start, day)
-                if end:
-                    found.add(end)
+        if not tail:
+            continue
+        day = int(tail.group(1) or tail.group(2))
+        if yearless:
+            # 1. 12. ~ 23.: 연도 없는 시작에 일만 적은 끝. 끝(마감)의 해를 규칙으로 정하고 시작을 맞춘다
+            month, start_day = month_day
+            end_month = month if day >= start_day else month % 12 + 1
+            ends = _with_year(end_month, day, posted_on)
+            if ends:
+                aligned = _start_for(month, start_day, ends[0])
+                found.difference_update(starts)
+                found.update([ends[0]] + ([aligned] if aligned else []))
+            continue
+        for start in starts:
+            end = None
+            if day >= start.day:
+                try:
+                    end = date(start.year, start.month, day)
+                except ValueError:
+                    end = None
+            else:
+                end = _next_month_day(start, day)
+            if end:
+                found.add(end)
     return found
 
 
@@ -296,7 +335,7 @@ def _year_is_consistent(quote: str, value: date, posted_on: date | None) -> bool
 
     인용 안의 날짜만 본다(본문 다른 곳에 적힌 지난해 날짜가 끼어들지 않게).
     1. 인용에 이 월·일이 연도와 함께 적혀 있으면, 값의 연도가 그중 하나여야 한다(작성일 없이도 본다).
-    2. 인용에 연도가 없으면, 작성일 기준 창(_with_year)으로 채운 연도 중 하나여야 한다.
+    2. 인용에 연도가 없으면, 연도 규칙(_with_year·_start_for)으로 채운 연도여야 한다.
     3. 인용에서 그 월·일을 뽑지 못하면(추출기가 읽지 못한 표기) 어긋났다고 보지 않는다. 월·일은 B가 이미 확인했다.
     """
     same = lambda found: {d for d in found if (d.month, d.day) == (value.month, value.day)}

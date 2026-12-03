@@ -568,7 +568,7 @@ def test_t16e_range_end_with_day_only():
     assert {date(2026, 1, 12), date(2026, 1, 23)} <= body_dates("접수기간 : 2026. 1. 12.(월) ~ 23.(금)", date(2026, 1, 5))
     assert date(2026, 11, 30) in body_dates("2026. 11. 19.(목) 12:00 ~ 30.(월)", date(2026, 11, 1))
     assert date(2027, 1, 3) in body_dates("접수 12. 28.(월) ~ 3.(목)", date(2026, 12, 20))  # 해를 넘기는 기간 끝
-    assert date(2027, 1, 23) in body_dates("접수 1. 12. ~ 23" + chr(10) + "제출처: 학생처", date(2027, 1, 5))  # 줄 끝
+    assert date(2027, 1, 23) in body_dates("접수 1. 12. ~ 23." + chr(10) + "제출처: 학생처", date(2027, 1, 5))  # 줄 끝(마침표가 붙은 일)
 
 
 @pytest.mark.parametrize(
@@ -602,7 +602,7 @@ def test_without_posted_date_only_the_quote_is_checked():
         ("10. 26. 10:00 ~ 30.(금)", date(2026, 10, 20), {"2026-10-26", "2026-10-30"}),
         ("접수기간 10월 26일(월) 오전 9시 ~ 30일(금)", date(2026, 10, 20), {"2026-10-26", "2026-10-30"}),
         ("접수 1. 12. - 23.", date(2027, 1, 5), {"2027-01-12", "2027-01-23"}),
-        ("마감 10.30", date(2026, 10, 30), {"2026-10-30"}),  # 창(작성일 89일 전~275일 뒤) 밖의 해(2027)는 넣지 않음
+        ("마감 10.30", date(2026, 10, 30), {"2026-10-30"}),  # 마감이 작성일 30일 전 이후인 가장 이른 해 하나만
     ],
 )
 def test_body_dates_ranges_and_years(text, posted, expected):
@@ -694,7 +694,7 @@ def test_t16e_day_only_range_end_is_judged_possible():
 
 
 def test_year_window_gives_one_year_per_month_day():
-    # 창이 1년보다 길면 두 해가 다 후보가 되어 틀린 연도가 통과한다
+    # 연도 없는 날짜는 해가 하나만 나와야 한다(두 해가 다 후보면 틀린 연도가 통과한다)
     for posted in (date(2026, 1, 10), date(2026, 3, 1), date(2026, 10, 1), date(2026, 12, 20)):
         for month, day in ((1, 5), (3, 31), (8, 1), (12, 1), (12, 24)):
             assert len(body_dates(f"마감 {month}.{day}", posted)) == 1, (posted, month, day)
@@ -706,3 +706,46 @@ def test_list_number_after_a_range_mark_is_not_a_range_end(text):
     # 기간 표시 뒤의 목록 번호를 끝 일로 읽으면 공지에 없는 날짜가 근거로 통과한다
     found = {d.isoformat() for d in body_dates(text, date(2026, 10, 1))}
     assert "2026-11-02" not in found and "2026-11-05" not in found
+
+
+# --- 연도 규칙 (라): 기간의 마감이 작성일 30일 전 이후인 가장 이른 해. 시작일은 그 마감에 맞춘다 ---
+
+
+@pytest.mark.parametrize(
+    "text, posted, expected",
+    [
+        ("신청 10. 1. ~ 10. 31.", date(2026, 1, 15), {"2026-10-01", "2026-10-31"}),  # 연초에 올린 연간 계획
+        ("신청 9. 1. ~ 12. 31.", date(2026, 12, 1), {"2026-09-01", "2026-12-31"}),  # 기간 중 공지: 시작은 마감의 해를 따른다
+        ("신청 9.25 ~ 10.10", date(2026, 10, 1), {"2026-09-25", "2026-10-10"}),
+        ("접수 12. 28. ~ 1. 10.", date(2027, 1, 3), {"2026-12-28", "2027-01-10"}),  # 해를 걸친 기간 중 공지
+        ("마감 1.5", date(2026, 12, 20), {"2027-01-05"}),
+        ("마감 10. 20.", date(2026, 11, 1), {"2026-10-20"}),  # 마감 직후(30일 안) 공지는 그해
+        ("마감 9. 15.", date(2026, 11, 1), {"2027-09-15"}),  # 마감이 30일 넘게 지난 날짜는 다음 해로 본다(규칙의 한계)
+    ],
+)
+def test_year_rule_uses_the_period_deadline(text, posted, expected):
+    assert {d.isoformat() for d in body_dates(text, posted)} == expected
+
+
+def test_annual_plan_deadline_posted_early_in_the_year_is_trusted():
+    body = "대상: 전 학과 2학년 재학생. 신청 10. 1. ~ 10. 31."
+    v = evaluate(
+        parse_profile(PROFILE),
+        _extraction(apply_start={"value": None}, apply_end={"value": "2026-10-31", "quote": "10. 1. ~ 10. 31."}),
+        body, date(2026, 1, 20), posted_on=date(2026, 1, 15),
+    )
+    assert _reason(v, "apply_end").source == "text_quote"
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["접수 10.15 ~ 20(명 선착순)", "접수 10.15 - 20", "접수 10.15 ~ 20" + chr(10) + "문의 학생처"],
+)
+def test_bare_number_after_a_range_mark_is_not_a_date(text):
+    # 사람 수 같은 맨 숫자를 기간 끝 일로 읽으면 공지에 없는 날짜가 근거로 통과한다
+    assert {d.isoformat() for d in body_dates(text, date(2026, 10, 1))} == {"2026-10-15"}
+
+
+@pytest.mark.parametrize("text", ["접수 10.15 ~ 20.(화)", "접수 10.15 ~ 20일", "접수 10.15 ~ 20." + chr(10) + "문의"])
+def test_day_with_weekday_or_unit_after_a_range_mark_is_a_date(text):
+    assert {d.isoformat() for d in body_dates(text, date(2026, 10, 1))} == {"2026-10-15", "2026-10-20"}
