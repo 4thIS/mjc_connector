@@ -176,8 +176,15 @@ def _quote_has_date(quote: str, value: date) -> bool:
     `10월 31일`, `10.31`, `10/31`, `2026-10-31`, `11. 6.`처럼 월 다음에 구분자와 일이 오는
     표기를 인정한다. 앞뒤가 숫자인 경우(10.31 안의 10.3)는 일치로 보지 않는다.
     """
-    pattern = rf"(?<!\d)0?{value.month}\s*(?:월|[./-])\s*0?{value.day}(?!\d)"
+    # 평점 3.5 이상 같은 단위·비교어가 붙은 수는 월·일로 보지 않는다(날짜 추출기와 같은 기준)
+    pattern = rf"(?<!\d)0?{value.month}\s*(?:월|[./-])\s*0?{value.day}(?!\d)(?!\s*(?:이상|이하|미만|초과|점|학점|%|배))"
     return re.search(pattern, unicodedata.normalize("NFKC", quote)) is not None
+
+
+# 인용에 연도가 적혀 있는지: 네 자리 연도(2025.10.31, 2025년 10월), '26., 앞 수가 13 이상인 세 마디(24.10.31)
+_YEAR_TEXT = re.compile(
+    r"(?<!\d)(?:\d{4}\s*[./년-]\s*\d{1,2}|'\d{2}\s*[./]|(?:1[3-9]|[2-9]\d)\s*[./]\s*\d{1,2}\s*[./]\s*\d{1,2})"
+)
 
 
 # 본문의 날짜 표기: 2026.10.15 / 2026. 10. 15. / '26. 9. 1. / 26.8.12. / 2026-10-15 / 2026년 5월 20일 / 10.31 / 10월 31일 / 11/6
@@ -347,18 +354,28 @@ def body_dates(body: str, posted_on: date | None) -> set[date]:
 def _year_is_consistent(quote: str, value: date, posted_on: date | None) -> bool:
     """값의 연도가 공지와 어긋나지 않는지 본다(명세 3절 9번 C).
 
-    인용 안의 날짜만 본다(본문 다른 곳에 적힌 지난해 날짜가 끼어들지 않게).
+    인용 안의 날짜만 보고, 확실할 때만 통과시킨다(본문 다른 곳에 적힌 지난해 날짜가 끼어들지 않게).
     1. 인용에 이 월·일이 연도와 함께 적혀 있으면, 값의 연도가 그중 하나여야 한다(작성일 없이도 본다).
-    2. 인용에 연도가 없으면, 연도 규칙(_with_year·_start_for)으로 채운 연도여야 한다.
-    3. 인용에서 그 월·일을 뽑지 못하면(추출기가 읽지 못한 표기) 어긋났다고 보지 않는다. 월·일은 B가 이미 확인했다.
+    2. 인용에 연도가 적혀 있는데 추출기가 이 날짜를 그 연도와 함께 읽지 못했으면 확인할 수 없으므로 통과시키지 않는다.
+    3. 인용에 연도가 없으면, 연도 규칙(_with_year·_start_for)으로 채운 연도여야 한다. 같은 월·일에 해가 둘 이상 나오면
+       어느 쪽인지 알 수 없으므로 통과시키지 않는다.
+    4. 인용에서 그 월·일을 읽지 못했으면(읽지 못한 표기, 목록 번호 때문에 잘못 읽은 경우) 값의 월·일에 연도 규칙을 바로 적용한다.
     """
     same = lambda found: {d for d in found if (d.month, d.day) == (value.month, value.day)}
     in_quote = same(body_dates(quote, None))  # 작성일 없이 뽑으면 연도가 적힌 날짜만 나온다
     if in_quote:
         return value in in_quote
+    text = unicodedata.normalize("NFKC", quote)
+    resolved = same(body_dates(quote, posted_on)) if posted_on is not None else set()
+    if _YEAR_TEXT.search(text):
+        # 연도가 적힌 인용: 값의 연도가 그 월·일 바로 앞에 적혀 있거나(26.10.31, '26. 10. 31., 2026. 10. 31.),
+        # 연도 적힌 마감에 맞춘 시작일처럼 해가 하나로 정해질 때만 통과시킨다
+        written = rf"(?<!\d)(?:{value.year}|'?{value.year % 100:02d})\s*[./년-]\s*0?{value.month}\s*(?:월|[./-])\s*0?{value.day}(?!\d)"
+        return re.search(written, text) is not None or resolved == {value}
     if posted_on is None:
         return True
-    resolved = same(body_dates(quote, posted_on))
+    if len(resolved) > 1:
+        return False
     if resolved:
         return value in resolved
     # 인용에서 그 월·일을 읽지 못했으면(읽지 못한 표기, 목록 번호 때문에 잘못 읽은 경우) 값의 월·일에 연도 규칙을 바로 적용한다

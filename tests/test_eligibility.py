@@ -808,3 +808,24 @@ def test_bullets_on_separate_lines_are_not_one_range():
 def test_yearless_start_follows_a_deadline_with_a_year():
     assert _year_ok("3. 2. ~ 2026. 12. 31.", "2026-03-02", date(2026, 5, 1))
     assert not _year_ok("3. 2. ~ 2026. 12. 31.", "2027-03-02", date(2026, 5, 1))
+
+
+# --- 연도 확인은 확실할 때만 통과한다(연도가 적혀 있는데 못 읽었거나 해가 둘이면 확인 필요) ---
+
+
+@pytest.mark.parametrize("quote", ["마감:2025.10.31", "2025.10.31 시상식", "2025.10.31 점검", "24.10.31"])
+def test_a_written_year_that_was_not_read_does_not_let_another_year_pass(quote):
+    assert not _year_ok(quote, "2026-10-31", date(2026, 10, 1))
+
+
+def test_two_years_for_the_same_month_day_is_not_confirmed():
+    quote = "3. 2. ~ 12. 31. (개강 3. 2.)"
+    assert not _year_ok(quote, "2025-03-02", date(2026, 1, 10))
+    assert not _year_ok(quote, "2026-03-02", date(2026, 1, 10))
+
+
+def test_month_day_check_ignores_numbers_with_units():
+    from mjc_connector.eligibility import _quote_has_date
+
+    assert not _quote_has_date("평점 3.5 이상, 마감 10.31", date(2026, 3, 5))
+    assert _quote_has_date("평점 3.5 이상, 마감 10.31", date(2026, 10, 31))
