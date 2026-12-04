@@ -168,3 +168,16 @@ def test_image_marked_part_is_not_used_as_a_quote():
     assert extraction.statuses.from_image and extraction.statuses.quote is None
     combined = {"value": ["재학"], "근거": "본문", "근거 문장": "[본문] 대상: 재학생 / [이미지] 모든 대학생"}
     assert ev.to_extraction(_label(statuses=combined), BODY).statuses.quote == "대상: 재학생"
+
+
+def test_date_only_in_the_image_part_is_read_from_the_image():
+    body = "신청 안내: 아래 포스터 참고"
+    cell = {"value": "2026-11-07", "근거": "본문", "근거 문장": "[본문] 신청 안내 / [이미지] 마감 11월 7일"}
+    extraction = ev.to_extraction(_label(apply_end=cell), body, has_images=True)
+    assert extraction.apply_end.from_image and extraction.apply_end.quote is None
+
+
+def test_untagged_piece_after_an_image_part_stays_an_image_part():
+    cell = {"value": ["재학"], "근거": "본문", "근거 문장": "[이미지] 포스터 문구 / 대상: 재학생"}
+    extraction = ev.to_extraction(_label(statuses=cell), "대상: 재학생 안내")
+    assert extraction.statuses.from_image and extraction.statuses.quote is None

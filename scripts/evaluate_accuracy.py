@@ -103,20 +103,26 @@ def _quote_or_image(sentence: str, body: str | None, has_images: bool = False, v
         return {}
     if not body or _flat(sentence) in _flat(body):
         return {"quote": sentence}
-    marked_image, candidates = False, []
+    marked_image, candidates, current = False, [], ""
     for part in re.split(r"\s/\s", sentence):
         tag = re.match(r"^\s*\[([^\]]*)\]\s*", part)
+        if tag:
+            current = tag.group(1)  # 표시가 없는 조각은 앞 조각의 표시를 이어받는다
         text = (part[tag.end():] if tag else part).strip()
-        if tag and "이미지" in tag.group(1):
+        if "이미지" in current:
             marked_image = True
             continue
         if text and _flat(text) in _flat(body):
             candidates.append(text)
+    is_date = isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value) is not None
+    if candidates and is_date:
+        for text in candidates:
+            if _quote_has_date(text, date.fromisoformat(value)):
+                return {"quote": text}
+        # 날짜가 본문 부분에 없으면 이미지에서 읽은 날짜다(이미지가 있을 때). 없으면 아래에서 첫 후보로
+        if marked_image or has_images:
+            return {"from_image": True}
     if candidates:
-        if isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
-            for text in candidates:
-                if _quote_has_date(text, date.fromisoformat(value)):
-                    return {"quote": text}
         return {"quote": candidates[0]}
     if marked_image or has_images:
         return {"from_image": True}
