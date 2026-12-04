@@ -28,6 +28,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from mjc_connector.eligibility import (  # noqa: E402
+    _quote_has_date,
     DateCondition,
     Extraction,
     GradeCondition,
@@ -87,42 +88,65 @@ def _flat(text: str) -> str:
     return "".join(unicodedata.normalize("NFKC", text).split())
 
 
-def _quote_or_image(sentence: str, body: str | None) -> dict:
-    """근거 문장을 판정 입력의 근거로 바꾼다. 실제 도구처럼 본문에 있는 문장만 인용으로 넘기고, 없으면 이미지에서 읽은 값으로 넘긴다.
+def _quote_or_image(sentence: str, body: str | None, has_images: bool = False, value=None) -> dict:
+    """근거 문장을 실제 도구가 받는 근거로 바꾼다.
 
-    라벨은 여러 출처를 한 칸에 합쳐 적기도 한다('[본문] … / [이미지] …'). 나눠서 본문에 있는 부분을 인용으로 쓴다.
-    본문을 모르면(body 없음) 문장을 그대로 인용으로 넘긴다.
+    1. 문장이 비면 근거 없음
+    2. 본문을 모르면, 또는 문장 전체가 본문에 있으면 그대로 인용
+    3. 라벨이 여러 출처를 합쳐 적은 경우('[본문] … / [이미지] …')는 나눈다. '[이미지]' 부분은 인용 후보에서 빼고,
+       본문에 있는 부분 중 값(날짜)이 들어 있는 부분을 인용으로 쓴다
+    4. 본문에 있는 부분이 없으면, '[이미지]' 표시가 있거나 공지에 본문 이미지가 있을 때만 이미지에서 읽은 값으로 넘긴다.
+       그 밖에는 문장을 그대로 넘긴다(실제 도구처럼 '근거 확인 안 됨'이 된다)
     """
-    if body is None:
+    sentence = (sentence or "").strip()
+    if not sentence:
+        return {}
+    if not body or _flat(sentence) in _flat(body):
         return {"quote": sentence}
-    for part in re.split(r"\s/\s", sentence or ""):
-        text = re.sub(r"^\s*\[[^\]]*\]\s*", "", part).strip()
+    marked_image, candidates = False, []
+    for part in re.split(r"\s/\s", sentence):
+        tag = re.match(r"^\s*\[([^\]]*)\]\s*", part)
+        text = (part[tag.end():] if tag else part).strip()
+        if tag and "이미지" in tag.group(1):
+            marked_image = True
+            continue
         if text and _flat(text) in _flat(body):
-            return {"quote": text}
-    return {"from_image": True}
+            candidates.append(text)
+    if candidates:
+        if isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            for text in candidates:
+                if _quote_has_date(text, date.fromisoformat(value)):
+                    return {"quote": text}
+        return {"quote": candidates[0]}
+    if marked_image or has_images:
+        return {"from_image": True}
+    return {"quote": sentence}
 
 
-def _evidence(cell: dict, body: str | None = None) -> dict:
-    """라벨의 근거를 판정 입력의 근거로 바꾼다. 본문이면 인용(본문에 있는 부분), 이미지면 이미지에서 읽음, 첨부·없음이면 근거 없음."""
+def _evidence(cell: dict, body: str | None = None, has_images: bool = False) -> dict:
+    """라벨의 근거를 판정 입력의 근거로 바꾼다. 본문이면 인용(_quote_or_image), 이미지면 이미지에서 읽음, 첨부·없음이면 근거 없음."""
     source = cell.get("근거")
     if source == "본문":
-        return _quote_or_image(cell.get("근거 문장") or "", body)
+        return _quote_or_image(cell.get("근거 문장") or "", body, has_images, cell.get("value"))
     if source == "이미지":
         return {"from_image": True}
     return {}
 
 
-def to_extraction(label: dict, body: str | None = None) -> Extraction:
-    """라벨(정답 또는 AI 초안)을 판정 함수의 입력으로 바꾼다. body(공지 본문)를 주면 근거 문장을 본문과 대조한다."""
+def to_extraction(label: dict, body: str | None = None, has_images: bool = False) -> Extraction:
+    """라벨(정답 또는 AI 초안)을 판정 함수의 입력으로 바꾼다. body(공지 본문)를 주면 근거 문장을 본문과 대조한다.
+
+    has_images는 공지에 본문 이미지가 있는지다. 본문에 없는 근거를 이미지에서 읽은 값으로 볼지 정할 때 쓴다.
+    """
     def cell(name):
         return label.get(name) or {"value": None}
 
     def ev(name):
-        return _evidence(cell(name), body)
+        return _evidence(cell(name), body, has_images)
 
     others = []
     for item in label.get("범위 밖 조건") or []:
-        others.append(OtherCondition(text=item.get("조건") or "", **_evidence(item, body)))
+        others.append(OtherCondition(text=item.get("조건") or "", **_evidence(item, body, has_images)))
     refers = label.get("refers_elsewhere")
     return Extraction(
         organizer=label.get("organizer"),
@@ -133,7 +157,7 @@ def to_extraction(label: dict, body: str | None = None) -> Extraction:
         apply_end=DateCondition(value=cell("apply_end").get("value"), **ev("apply_end")),
         other_conditions=others,
         images_checked=kind(label) == "이미지 포함",
-        refers_elsewhere=_quote_or_image(refers, body) if refers else None,
+        refers_elsewhere=_quote_or_image(refers, body, has_images) if refers else None,
     )
 
 
@@ -142,7 +166,7 @@ def _verdict(label: dict, detail: dict, profile: Profile, today: date | None = N
     posted = date.fromisoformat(label["작성일"])
     return evaluate(
         profile,
-        to_extraction(label, detail.get("body") or ""),
+        to_extraction(label, detail.get("body") or None, bool(detail.get("body_images"))),
         detail.get("body") or "",
         today or posted,
         posted,

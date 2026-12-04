@@ -133,19 +133,38 @@ def test_originals_can_come_from_several_folders(tmp_path):
     assert sum(result["counts"].values()) == 2 and result["missing"] == []
 
 
-def test_evidence_not_in_the_body_is_passed_as_read_from_an_image():
-    """실제 도구처럼, 본문에 없는 근거는 이미지에서 읽은 값으로 넘긴다."""
+def test_evidence_not_in_the_body_is_read_from_an_image_only_when_the_notice_has_images():
+    """실제 도구처럼, 본문에 없는 근거는 공지에 본문 이미지가 있을 때만 이미지에서 읽은 값으로 넘긴다."""
     label = _label(refers_elsewhere="센터 홈페이지 게시글 확인 후")
-    extraction = ev.to_extraction(label, BODY)
-    assert extraction.refers_elsewhere.from_image and extraction.refers_elsewhere.quote is None
-    extraction = ev.to_extraction(_label(refers_elsewhere="대상: 재학생"), BODY)
-    assert extraction.refers_elsewhere.quote == "대상: 재학생"
+    with_images = ev.to_extraction(label, BODY, has_images=True)
+    assert with_images.refers_elsewhere.from_image and with_images.refers_elsewhere.quote is None
+    text_only = ev.to_extraction(label, BODY, has_images=False)
+    assert text_only.refers_elsewhere.quote == "센터 홈페이지 게시글 확인 후" and not text_only.refers_elsewhere.from_image
+    assert ev.to_extraction(_label(refers_elsewhere="대상: 재학생"), BODY).refers_elsewhere.quote == "대상: 재학생"
 
 
-def test_combined_evidence_uses_the_part_found_in_the_body():
-    combined = {"value": ["재학"], "근거": "본문", "근거 문장": "[본문] 대상: 재학생 / [이미지] 모든 대학생"}
-    extraction = ev.to_extraction(_label(statuses=combined), BODY)
-    assert extraction.statuses.quote == "대상: 재학생" and not extraction.statuses.from_image
-    only_image = {"value": ["재학"], "근거": "본문", "근거 문장": "[본문] 본문에 없는 문장 / [이미지] 모든 대학생"}
-    extraction = ev.to_extraction(_label(statuses=only_image), BODY)
+def test_empty_evidence_sentence_is_no_evidence():
+    cell = {"value": ["재학"], "근거": "본문", "근거 문장": "  "}
+    extraction = ev.to_extraction(_label(statuses=cell), BODY, has_images=True)
+    assert extraction.statuses.quote is None and not extraction.statuses.from_image
+
+
+def test_whole_sentence_in_the_body_is_kept_even_with_a_slash():
+    body = "신청 기간: 11. 3.(월) / 마감: 11. 7.(금)"
+    cell = {"value": "2026-11-07", "근거": "본문", "근거 문장": body}
+    assert ev.to_extraction(_label(apply_end=cell), body).apply_end.quote == body
+
+
+def test_combined_evidence_picks_the_body_part_with_the_value():
+    body = "신청 기간: 11. 3.(월) 접수. 마감: 11. 7.(금) 18시"
+    cell = {"value": "2026-11-07", "근거": "본문", "근거 문장": "[본문] 신청 기간: 11. 3.(월) / [본문] 마감: 11. 7.(금)"}
+    assert ev.to_extraction(_label(apply_end=cell), body).apply_end.quote == "마감: 11. 7.(금)"
+
+
+def test_image_marked_part_is_not_used_as_a_quote():
+    body = "[이미지 안내] 대상: 재학생"
+    cell = {"value": ["재학"], "근거": "본문", "근거 문장": "[이미지] 대상: 재학생"}
+    extraction = ev.to_extraction(_label(statuses=cell), body)
     assert extraction.statuses.from_image and extraction.statuses.quote is None
+    combined = {"value": ["재학"], "근거": "본문", "근거 문장": "[본문] 대상: 재학생 / [이미지] 모든 대학생"}
+    assert ev.to_extraction(_label(statuses=combined), BODY).statuses.quote == "대상: 재학생"
