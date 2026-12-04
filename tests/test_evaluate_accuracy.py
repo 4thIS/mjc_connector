@@ -131,3 +131,21 @@ def test_originals_can_come_from_several_folders(tmp_path):
     (originals / "02").rename(other / "02")
     result = ev.evaluate_all(gold, drafts, [originals, other])
     assert sum(result["counts"].values()) == 2 and result["missing"] == []
+
+
+def test_evidence_not_in_the_body_is_passed_as_read_from_an_image():
+    """실제 도구처럼, 본문에 없는 근거는 이미지에서 읽은 값으로 넘긴다."""
+    label = _label(refers_elsewhere="센터 홈페이지 게시글 확인 후")
+    extraction = ev.to_extraction(label, BODY)
+    assert extraction.refers_elsewhere.from_image and extraction.refers_elsewhere.quote is None
+    extraction = ev.to_extraction(_label(refers_elsewhere="대상: 재학생"), BODY)
+    assert extraction.refers_elsewhere.quote == "대상: 재학생"
+
+
+def test_combined_evidence_uses_the_part_found_in_the_body():
+    combined = {"value": ["재학"], "근거": "본문", "근거 문장": "[본문] 대상: 재학생 / [이미지] 모든 대학생"}
+    extraction = ev.to_extraction(_label(statuses=combined), BODY)
+    assert extraction.statuses.quote == "대상: 재학생" and not extraction.statuses.from_image
+    only_image = {"value": ["재학"], "근거": "본문", "근거 문장": "[본문] 본문에 없는 문장 / [이미지] 모든 대학생"}
+    extraction = ev.to_extraction(_label(statuses=only_image), BODY)
+    assert extraction.statuses.from_image and extraction.statuses.quote is None

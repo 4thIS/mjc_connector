@@ -15,7 +15,9 @@
 
 import argparse
 import json
+import re
 import sys
+import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import date
@@ -81,35 +83,57 @@ def kind(label: dict) -> str:
     return "텍스트" if label.get("본문 형태") == "텍스트" else "이미지 포함"
 
 
-def _evidence(cell: dict) -> dict:
-    """라벨의 근거를 판정 입력의 근거로 바꾼다. 본문이면 인용, 이미지면 이미지에서 읽음, 첨부·없음이면 근거 없음."""
+def _flat(text: str) -> str:
+    return "".join(unicodedata.normalize("NFKC", text).split())
+
+
+def _quote_or_image(sentence: str, body: str | None) -> dict:
+    """근거 문장을 판정 입력의 근거로 바꾼다. 실제 도구처럼 본문에 있는 문장만 인용으로 넘기고, 없으면 이미지에서 읽은 값으로 넘긴다.
+
+    라벨은 여러 출처를 한 칸에 합쳐 적기도 한다('[본문] … / [이미지] …'). 나눠서 본문에 있는 부분을 인용으로 쓴다.
+    본문을 모르면(body 없음) 문장을 그대로 인용으로 넘긴다.
+    """
+    if body is None:
+        return {"quote": sentence}
+    for part in re.split(r"\s/\s", sentence or ""):
+        text = re.sub(r"^\s*\[[^\]]*\]\s*", "", part).strip()
+        if text and _flat(text) in _flat(body):
+            return {"quote": text}
+    return {"from_image": True}
+
+
+def _evidence(cell: dict, body: str | None = None) -> dict:
+    """라벨의 근거를 판정 입력의 근거로 바꾼다. 본문이면 인용(본문에 있는 부분), 이미지면 이미지에서 읽음, 첨부·없음이면 근거 없음."""
     source = cell.get("근거")
     if source == "본문":
-        return {"quote": cell.get("근거 문장")}
+        return _quote_or_image(cell.get("근거 문장") or "", body)
     if source == "이미지":
         return {"from_image": True}
     return {}
 
 
-def to_extraction(label: dict) -> Extraction:
-    """라벨(정답 또는 AI 초안)을 판정 함수의 입력으로 바꾼다."""
+def to_extraction(label: dict, body: str | None = None) -> Extraction:
+    """라벨(정답 또는 AI 초안)을 판정 함수의 입력으로 바꾼다. body(공지 본문)를 주면 근거 문장을 본문과 대조한다."""
     def cell(name):
         return label.get(name) or {"value": None}
 
+    def ev(name):
+        return _evidence(cell(name), body)
+
     others = []
     for item in label.get("범위 밖 조건") or []:
-        others.append(OtherCondition(text=item.get("조건") or "", **_evidence(item)))
+        others.append(OtherCondition(text=item.get("조건") or "", **_evidence(item, body)))
     refers = label.get("refers_elsewhere")
     return Extraction(
         organizer=label.get("organizer"),
-        grades=GradeCondition(value=cell("grades").get("value"), **_evidence(cell("grades"))),
-        departments=NameCondition(value=cell("departments").get("value"), **_evidence(cell("departments"))),
-        statuses=NameCondition(value=cell("statuses").get("value"), **_evidence(cell("statuses"))),
-        apply_start=DateCondition(value=cell("apply_start").get("value"), **_evidence(cell("apply_start"))),
-        apply_end=DateCondition(value=cell("apply_end").get("value"), **_evidence(cell("apply_end"))),
+        grades=GradeCondition(value=cell("grades").get("value"), **ev("grades")),
+        departments=NameCondition(value=cell("departments").get("value"), **ev("departments")),
+        statuses=NameCondition(value=cell("statuses").get("value"), **ev("statuses")),
+        apply_start=DateCondition(value=cell("apply_start").get("value"), **ev("apply_start")),
+        apply_end=DateCondition(value=cell("apply_end").get("value"), **ev("apply_end")),
         other_conditions=others,
         images_checked=kind(label) == "이미지 포함",
-        refers_elsewhere={"quote": refers} if refers else None,
+        refers_elsewhere=_quote_or_image(refers, body) if refers else None,
     )
 
 
@@ -118,7 +142,7 @@ def _verdict(label: dict, detail: dict, profile: Profile, today: date | None = N
     posted = date.fromisoformat(label["작성일"])
     return evaluate(
         profile,
-        to_extraction(label),
+        to_extraction(label, detail.get("body") or ""),
         detail.get("body") or "",
         today or posted,
         posted,
@@ -194,6 +218,7 @@ def render(result: dict) -> str:
         f"- 공지 {total}건: " + ", ".join(f"{k} {counts.get(k, 0)}건" for k in KINDS),
         "- AI 추출값은 라벨링 때 AI가 쓴 초안이다. 정답은 그 초안을 검토해 확정했으므로 실제보다 높게 나올 수 있다.",
         "- 판정일은 공지 작성일로 고정했다.",
+        "- 한계: 본문 형태가 텍스트인 공지는 본문 이미지가 있어도 AI가 이미지를 읽지 않은 것으로 넘긴다. '학생 대상 아님' 공지도 판정 통계에 들어간다.",
     ]
     if result["missing"]:
         lines.append(f"- 초안이나 원문이 없어 뺀 라벨: {', '.join(result['missing'])}")
