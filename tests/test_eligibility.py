@@ -29,8 +29,8 @@ def _extraction(**override) -> Extraction:
     return Extraction.model_validate(fields)
 
 
-def _run(extraction=None, body=BODY, profile=PROFILE, today=TODAY):
-    return evaluate(parse_profile(profile), extraction or _extraction(), body, today)
+def _run(extraction=None, body=BODY, profile=PROFILE, today=TODAY, images=False):
+    return evaluate(parse_profile(profile), extraction or _extraction(), body, today, has_body_images=images)
 
 
 def _reason(verdict, field):
@@ -126,11 +126,13 @@ def test_t06_status_mismatch_is_rejected():
     assert v.verdict == "불가"
 
 
-def test_t07_image_mismatch_is_lowered_to_check_needed():
-    v = _run(_extraction(departments={"value": ["경영학과"], "from_image": True}))
-    assert v.verdict == "확인 필요"
+def test_t07_image_mismatch_is_rejected_but_not_definite():
+    """이미지에서 읽은 값이 맞지 않으면 불가로 판정하되, 확정이 아니라 확인 필요라고 함께 안내한다(결정 2026-12-05)."""
+    v = _run(_extraction(departments={"value": ["경영학과"], "from_image": True}), images=True)
+    assert v.verdict == "불가"
     assert v.confidence == "image_unverified"
     assert "원본" in _reason(v, "departments").evidence
+    assert "확정이 아니" in v.answer_guide and "확인 필요" in v.answer_guide
 
 
 def test_t08_all_from_image_match():
@@ -157,12 +159,48 @@ def test_t09_text_mismatch_wins_over_image_mismatch():
             departments={"value": ["경영학과"], "from_image": True},
         ),
         body=body,
+        images=True,
     )
+    assert (v.verdict, v.confidence) == ("불가", "verified")
+    assert "이미지에서 읽은 값으로 맞지 않은 항목" in v.answer_guide
+
+
+def test_t10_text_match_with_image_mismatch_is_rejected():
+    v = _run(_extraction(departments={"value": ["경영학과"], "from_image": True}), images=True)
     assert v.verdict == "불가"
 
 
-def test_t10_text_match_with_image_mismatch_is_check_needed():
-    v = _run(_extraction(departments={"value": ["경영학과"], "from_image": True}))
+def test_image_value_without_body_images_does_not_reject():
+    """본문에 이미지가 없는 공지에서 '이미지에서 읽었다'는 값은 불가를 만들지 않는다(확인 필요)."""
+    v = _run(_extraction(departments={"value": ["경영학과"], "from_image": True}), images=False)
+    assert v.verdict == "확인 필요"
+
+
+def test_text_deadline_passed_with_image_mismatch_keeps_next_round_and_flags_image_reason():
+    """본문 인용으로 마감이 지났고 학년만 이미지 값으로 맞지 않으면, 확정 불가지만 다음 차수 재판정과
+    이미지 사유가 확정이 아니라는 안내를 함께 붙인다."""
+    v = _run(_extraction(grades={"value": [3], "from_image": True}), today=date(2026, 11, 5), images=True)
+    assert (v.verdict, v.confidence) == ("불가", "verified")
+    assert v.answer_guide.startswith("먼저: 기간이 지나서") and "다음 차수" in v.answer_guide
+    assert "이미지에서 읽은 값으로 맞지 않은 항목" in v.answer_guide
+
+
+def test_text_quote_rejection_stays_verified_even_with_image_mismatch():
+    body = BODY.replace("2학년", "3학년")
+    v = _run(
+        _extraction(grades={"value": [3], "quote": "3학년"}, departments={"value": ["경영학과"], "from_image": True}),
+        body=body,
+        images=True,
+    )
+    assert (v.verdict, v.confidence) == ("불가", "verified")
+    assert "나온 불가라 확정이 아니다" not in v.answer_guide  # 이미지로만 난 불가의 안내는 붙지 않는다
+    assert "이미지에서 읽은 값으로 맞지 않은 항목" in v.answer_guide  # 섞인 이미지 사유는 확정이 아니라고 안내
+
+
+def test_assumed_mismatch_still_does_not_reject():
+    """추정한 대상(공지에 적히지 않은 값)과 맞지 않는 것은 불가로 만들지 않는다."""
+    v = _run(_extraction(statuses={"value": None}, organizer="school"), profile={**PROFILE, "status": "휴학"})
+    assert _reason(v, "statuses").source == "assumed"
     assert v.verdict == "확인 필요"
 
 
@@ -272,10 +310,10 @@ def test_t27_any_with_quote_not_in_body_and_from_image_is_not_trusted():
 
 def test_t28_quote_not_in_body_with_from_image_is_an_image_value():
     """본문에 없는 인용이라도 from_image가 true면 이미지에서 읽은 값으로 쓴다(3절 4번 우선)."""
-    v = _run(_extraction(grades={"value": [3], "quote": "3학년 재학생(포스터)", "from_image": True}))
+    v = _run(_extraction(grades={"value": [3], "quote": "3학년 재학생(포스터)", "from_image": True}), images=True)
     r = _reason(v, "grades")
     assert (r.result, r.source) == ("mismatch", "image_read")
-    assert v.verdict == "확인 필요"
+    assert v.verdict == "불가"
 
 
 @pytest.mark.parametrize("field", ["grades", "departments", "statuses"])
@@ -339,8 +377,20 @@ def test_t08_image_match_reasons_tell_to_check_original():
 
 
 def test_t10_confidence_is_image_unverified():
-    v = _run(_extraction(departments={"value": ["경영학과"], "from_image": True}))
-    assert v.confidence == "image_unverified"
+    v = _run(_extraction(departments={"value": ["경영학과"], "from_image": True}), images=True)
+    assert (v.verdict, v.confidence) == ("불가", "image_unverified")
+
+
+def test_no_body_images_text_rejection_does_not_ask_to_check_an_image():
+    """본문 이미지가 없는 공지에서는 이미지 값 불일치가 섞여도 원본 이미지를 확인하라는 안내를 붙이지 않는다."""
+    body = BODY.replace("2학년", "3학년")
+    v = _run(
+        _extraction(grades={"value": [3], "quote": "3학년"}, departments={"value": ["경영학과"], "from_image": True}),
+        body=body,
+        images=False,
+    )
+    assert (v.verdict, v.confidence) == ("불가", "verified")
+    assert "이미지에서 읽은 값으로 맞지 않은 항목" not in v.answer_guide
 
 
 def test_image_unverified_wins_over_partial():
@@ -425,8 +475,8 @@ def test_t66_possible_before_start_says_it_has_not_started():
 
 
 def test_t65c_image_deadline_only_mismatch_also_asks_to_recheck_first():
-    v = _run(_extraction(apply_end={"value": "2026-10-19", "from_image": True}))
-    assert v.verdict == "확인 필요"
+    v = _run(_extraction(apply_end={"value": "2026-10-19", "from_image": True}), images=True)
+    assert (v.verdict, v.confidence) == ("불가", "image_unverified")
     assert v.answer_guide.startswith("먼저:") and "다음 차수" in v.answer_guide
 
 
@@ -487,13 +537,14 @@ def _reasons(**over):
     [
         # 행 1: 마감만 불일치 → 재판정(본문 인용은 단정형, 이미지는 "보인다")
         ("불가", "verified", {"apply_end": ("mismatch", "text_quote")}, False, ["먼저: 기간이 지나서", "다음 차수"], []),
-        ("확인 필요", "image_unverified", {"apply_end": ("mismatch", "image_read")}, False, ["먼저: 이미지에서 읽은 기간"], []),
+        ("불가", "image_unverified", {"apply_end": ("mismatch", "image_read")}, False, ["먼저: 이미지에서 읽은 기간", "확정이 아니"], []),
         # 행 1 아님: 다른 필드도 불일치(본문 인용·이미지·추정 모두)
         ("불가", "verified", {"apply_end": ("mismatch", "text_quote"), "grades": ("mismatch", "text_quote")}, False, [], ["다시 판정"]),
-        # 불가에서 이미지·추정 불일치는 세지 않는다(불가는 마감 하나로 났다)
-        ("불가", "verified", {"apply_end": ("mismatch", "text_quote"), "grades": ("mismatch", "image_read")}, False, ["다시 판정"], []),
+        # 본문 인용 불일치가 있는 불가는 본문 인용 불일치만 센다. 섞인 이미지 사유는 확정이 아니라고 안내한다
+        ("불가", "verified", {"apply_end": ("mismatch", "text_quote"), "grades": ("mismatch", "image_read")}, False, ["다시 판정", "이미지에서 읽은 값으로 맞지 않은 항목"], []),
         ("불가", "verified", {"apply_end": ("mismatch", "text_quote"), "statuses": ("mismatch", "assumed")}, False, ["다시 판정"], []),
-        ("확인 필요", "image_unverified", {"apply_end": ("mismatch", "image_read"), "statuses": ("mismatch", "assumed")}, False, [], ["다시 판정"]),
+        ("불가", "image_unverified", {"apply_end": ("mismatch", "image_read"), "statuses": ("mismatch", "assumed")}, False, ["다시 판정"], []),
+        ("확인 필요", "assumed", {"statuses": ("mismatch", "assumed")}, False, [], ["다시 판정"]),
         # 행 3: 추정
         ("가능", "assumed", {"grades": ("match", "assumed")}, False, ["추정"], []),
         ("불가", "verified", {"grades": ("mismatch", "text_quote"), "statuses": ("match", "assumed")}, False, [], ["추정했으니"]),
@@ -506,7 +557,10 @@ def _reasons(**over):
         ("가능", "image_unverified", {"apply_start": ("not_yet", "text_quote"), "grades": ("match", "image_read")}, False, ["기간 시작 전"], ["시작일부터 할 수 있다"]),
         ("확인 필요", "partial", {"apply_start": ("not_yet", "text_quote"), "grades": ("unknown", "missing")}, False, ["기간 시작 전"], ["시작일부터 할 수 있다"]),
         # 행 5 아님: 마감이 지났는데 시작일이 아직(날짜 뒤바뀜) / 불가에는 기간 전 안내 없음
-        ("확인 필요", "image_unverified", {"apply_start": ("not_yet", "image_read"), "apply_end": ("mismatch", "image_read")}, False, ["다음 차수"], ["기간 시작 전"]),
+        ("불가", "image_unverified", {"apply_start": ("not_yet", "image_read"), "apply_end": ("mismatch", "image_read")}, False, ["다음 차수"], ["기간 시작 전"]),
+        # 이미지 불일치로 나온 불가는 확정이 아니라고 안내한다. 본문 인용 불가에는 붙이지 않는다
+        ("불가", "image_unverified", {"statuses": ("mismatch", "image_read")}, False, ["확정이 아니", "확인 필요"], []),
+        ("불가", "verified", {"statuses": ("mismatch", "text_quote")}, False, [], ["확정이 아니"]),
         ("불가", "verified", {"apply_start": ("not_yet", "text_quote"), "grades": ("mismatch", "text_quote")}, False, [], ["기간 시작 전", "시작일부터"]),
         # 행 6: 첨부
         ("가능", "verified", {}, True, ["첨부"], []),
@@ -515,7 +569,7 @@ def _reasons(**over):
     ],
 )
 def test_answer_guide_table(verdict, confidence, over, attach, has, lacks):
-    guide = answer_guide(verdict, confidence, _reasons(**over), attach)
+    guide = answer_guide(verdict, confidence, _reasons(**over), attach, has_body_images=True)  # 이미지 행은 본문 이미지가 있는 공지
     assert guide.find(_GUIDE_HEAD[verdict]) >= 0
     for text in has:
         assert text in guide, text

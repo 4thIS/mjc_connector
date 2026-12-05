@@ -503,6 +503,15 @@ _GUIDE_NOT_YET_UNSURE = " 기간 시작 전이라는 점도 전한다(할 수 �
 _GUIDE_NOTICE = " 결과와 함께 notice 문구(학교 공식 서비스가 아니며 최종 확인은 공지 원문·담당 부서)를 전한다."
 _GUIDE_ATTACHMENT = " 첨부 파일은 읽지 않았으니 첨부도 확인하라고 안내한다."
 _GUIDE_IMAGE = " 이미지에서 읽은 내용에 기댄 결과라 확정이 아니므로, 원본 이미지를 직접 확인하라고 안내한다."
+_GUIDE_IMAGE_REJECT = (
+    " 이미지에서 읽은 내용으로 나온 불가라 확정이 아니다. 불가와 함께 '확인 필요'라고 밝히고,"
+    " 원본 이미지를 직접 확인하라고 안내한다."
+)
+_GUIDE_IMAGE_REASON = (
+    " 이미지에서 읽은 값으로 맞지 않은 항목은 확정이 아니므로, 그 항목은 원본 이미지를 직접 확인하라고 함께 안내한다."
+)
+# 불가를 만드는 근거: 공지에서 읽은 값(본문 인용·이미지). 추정한 대상은 불가를 만들지 않는다.
+_REJECTING = ("text_quote", "image_read")
 
 
 def _membership(
@@ -533,7 +542,7 @@ def _membership(
             return Reason(field=name, result="unknown", source="missing", evidence=evidence)
         target, evidence = assumed
         matched = target == "ANY" or actual in target
-        # 추정한 대상과 맞지 않아도 "불가"로 만들지 않는다(4절: text_quote mismatch만 불가).
+        # 추정한 대상과 맞지 않아도 "불가"로 만들지 않는다(4절: 공지에서 읽은 값의 불일치만 불가).
         return Reason(field=name, result="match" if matched else "mismatch", source="assumed", evidence=evidence)
     if allowed is not None and condition.value != "ANY":
         if any(item not in allowed for item in condition.value):
@@ -666,10 +675,14 @@ def evaluate(
     # 내용 없는 조건(공백)은 학생에게 전할 것이 없으므로 판정에서 뺀다.
     others = [_other_condition(c, body) for c in extraction.other_conditions if c.text.strip()]
 
-    if any(r.result == "mismatch" and r.source == "text_quote" for r in judged):
+    # 공지에서 읽은 값(본문 인용·이미지)이 맞지 않으면 불가. 이미지 값으로 나온 불가는 확정이 아니라고 안내한다
+    # (결정 2026-12-05). 추정한 대상과 맞지 않는 것은 불가로 만들지 않는다. 본문에 이미지가 없는 공지에서
+    # '이미지에서 읽었다'는 값은 근거가 될 이미지가 없으므로 불가를 만들지 않는다.
+    rejecting = _REJECTING if has_body_images else ("text_quote",)
+    if any(r.result == "mismatch" and r.source in rejecting for r in judged):
         verdict = "불가"
     elif any(r.result == "mismatch" for r in judged):
-        verdict = "확인 필요"  # 이미지에서 읽은 값만으로는 "불가"를 내리지 않는다
+        verdict = "확인 필요"
     elif any(r.result == "unknown" for r in judged):
         verdict = "확인 필요"
     elif others:
@@ -680,7 +693,9 @@ def evaluate(
     sources = [r.source for r in judged] + [c.source for c in others]
     image_assumed = has_body_images and "assumed" in sources
     if verdict == "불가":
-        confidence = "verified"  # "불가"는 본문 인용으로 확인된 불일치로만 나온다(4절 1번)
+        # 본문 인용으로 확인된 불일치가 있으면 확정, 이미지 불일치로만 나왔으면 확정이 아니다(4절 1·2번)
+        text_rejected = any(r.result == "mismatch" and r.source == "text_quote" for r in judged)
+        confidence = "verified" if text_rejected else "image_unverified"
     elif "image_read" in sources or image_assumed:
         confidence = "image_unverified"
     elif any(s in ("missing", "unverified_quote", "unrecognized_value") for s in sources):
@@ -698,7 +713,7 @@ def evaluate(
             d_day=(extraction.apply_end.value - today).days,
         )
 
-    guide = answer_guide(verdict, confidence, reasons, has_attachments)
+    guide = answer_guide(verdict, confidence, reasons, has_attachments, has_body_images)
     return Verdict(
         verdict=verdict,
         confidence=confidence,
@@ -710,15 +725,19 @@ def evaluate(
     )
 
 
-def answer_guide(verdict: str, confidence: str, reasons: list[Reason], has_attachments: bool) -> str:
+def answer_guide(
+    verdict: str, confidence: str, reasons: list[Reason], has_attachments: bool, has_body_images: bool = False
+) -> str:
     """판정 결과에 붙는 답변 안내를 만든다. 조건표는 판정 명세 5절 "답변 안내 조건표"를 따른다.
 
-    1. 맨 앞(재판정): 판정이 가능이 아니고, 맞지 않은 판정 필드가 마감 하나뿐이면(불가는 본문 인용 불일치만,
-       확인 필요는 출처와 관계없이 셈)
+    1. 맨 앞(재판정): 판정이 가능이 아니고, 맞지 않은 판정 필드가 마감 하나뿐이면(불가는 본문 인용 불일치가 있으면
+       그것만, 없으면 이미지 불일치만, 확인 필요는 출처와 관계없이 셈)
        다음 차수로 다시 판정하라고 한다. 마감 근거가 본문 인용이면 단정형, 아니면 "지난 것으로 보인다".
     2. 판정별 기본 문장.
     3. 추정: 불가가 아닌데 추정한 값이 있으면.
-    4. 이미지: 가능인데 이미지에서 읽은 값에 기댔으면(image_unverified).
+    4. 이미지: 가능인데 이미지에서 읽은 값에 기댔으면(image_unverified). 불가가 이미지 불일치로만 나왔으면 확정이
+       아니라 확인 필요라고 함께 밝히라는 안내. 본문 인용으로 확정된 불가에 이미지 불일치가 섞여 있으면 그 항목은
+       확정이 아니라는 안내.
     5. 기간 전: 마감이 지나지 않았고 시작일이 아직이면. 가능·verified·시작일 본문 인용일 때만 "할 수 있다",
        그 밖의 가능·확인 필요에는 "기간 시작 전"만. 불가에는 붙이지 않는다.
     6. 첨부: 첨부가 있으면.
@@ -727,10 +746,16 @@ def answer_guide(verdict: str, confidence: str, reasons: list[Reason], has_attac
     judged = [r for r in reasons if r.field in _JUDGED]
     end = next(r for r in reasons if r.field == "apply_end")
     start = next(r for r in reasons if r.field == "apply_start")
-    # 불가는 본문 인용 불일치로만 나오므로, 불가에서는 본문 인용 불일치만 센다(이미지·추정 불일치는 불가를 만들지 않아
-    # 다음 차수로 다시 판정할 이유가 남는다). 확인 필요에서는 출처와 관계없이 센다.
+    # 불가에서는 불가를 만든 불일치만 센다. 본문 인용 불일치가 있으면 그것만(확정 사유), 없으면 이미지 불일치를
+    # 센다. 추정 불일치는 불가를 만들지 않아 다음 차수로 다시 판정할 이유를 없애지 않는다.
+    # 확인 필요에서는 출처와 관계없이 센다.
+    text_mismatched = {r.field for r in judged if r.result == "mismatch" and r.source == "text_quote"}
+    # 본문에 이미지가 없는 공지의 '이미지 값'은 불가를 만들지 않고, 확인하라고 할 이미지도 없다.
+    image_mismatched = (
+        {r.field for r in judged if r.result == "mismatch" and r.source == "image_read"} if has_body_images else set()
+    )
     if verdict == "불가":
-        mismatched = {r.field for r in judged if r.result == "mismatch" and r.source == "text_quote"}
+        mismatched = text_mismatched or image_mismatched
     else:
         mismatched = {r.field for r in judged if r.result == "mismatch"}
 
@@ -742,6 +767,10 @@ def answer_guide(verdict: str, confidence: str, reasons: list[Reason], has_attac
         parts.append(_GUIDE_ASSUMED)
     if verdict == "가능" and confidence == "image_unverified":
         parts.append(_GUIDE_IMAGE)
+    if verdict == "불가" and confidence == "image_unverified":
+        parts.append(_GUIDE_IMAGE_REJECT)
+    elif verdict == "불가" and image_mismatched:
+        parts.append(_GUIDE_IMAGE_REASON)
     if start.result == "not_yet" and end.result != "mismatch" and verdict != "불가":
         sure = verdict == "가능" and confidence == "verified" and start.source == "text_quote"
         parts.append(_GUIDE_NOT_YET if sure else _GUIDE_NOT_YET_UNSURE)
