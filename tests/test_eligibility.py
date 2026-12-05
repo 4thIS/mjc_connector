@@ -159,8 +159,10 @@ def test_t09_text_mismatch_wins_over_image_mismatch():
             departments={"value": ["경영학과"], "from_image": True},
         ),
         body=body,
+        images=True,
     )
-    assert v.verdict == "불가"
+    assert (v.verdict, v.confidence) == ("불가", "verified")
+    assert "이미지에서 읽은 값으로 맞지 않은 항목" in v.answer_guide
 
 
 def test_t10_text_match_with_image_mismatch_is_rejected():
@@ -567,7 +569,7 @@ def _reasons(**over):
     ],
 )
 def test_answer_guide_table(verdict, confidence, over, attach, has, lacks):
-    guide = answer_guide(verdict, confidence, _reasons(**over), attach)
+    guide = answer_guide(verdict, confidence, _reasons(**over), attach, has_body_images=True)  # 이미지 행은 본문 이미지가 있는 공지
     assert guide.find(_GUIDE_HEAD[verdict]) >= 0
     for text in has:
         assert text in guide, text

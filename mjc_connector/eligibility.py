@@ -726,7 +726,7 @@ def evaluate(
 
 
 def answer_guide(
-    verdict: str, confidence: str, reasons: list[Reason], has_attachments: bool, has_body_images: bool = True
+    verdict: str, confidence: str, reasons: list[Reason], has_attachments: bool, has_body_images: bool = False
 ) -> str:
     """판정 결과에 붙는 답변 안내를 만든다. 조건표는 판정 명세 5절 "답변 안내 조건표"를 따른다.
 
