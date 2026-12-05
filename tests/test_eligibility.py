@@ -375,8 +375,20 @@ def test_t08_image_match_reasons_tell_to_check_original():
 
 
 def test_t10_confidence_is_image_unverified():
-    v = _run(_extraction(departments={"value": ["경영학과"], "from_image": True}))
-    assert v.confidence == "image_unverified"
+    v = _run(_extraction(departments={"value": ["경영학과"], "from_image": True}), images=True)
+    assert (v.verdict, v.confidence) == ("불가", "image_unverified")
+
+
+def test_no_body_images_text_rejection_does_not_ask_to_check_an_image():
+    """본문 이미지가 없는 공지에서는 이미지 값 불일치가 섞여도 원본 이미지를 확인하라는 안내를 붙이지 않는다."""
+    body = BODY.replace("2학년", "3학년")
+    v = _run(
+        _extraction(grades={"value": [3], "quote": "3학년"}, departments={"value": ["경영학과"], "from_image": True}),
+        body=body,
+        images=False,
+    )
+    assert (v.verdict, v.confidence) == ("불가", "verified")
+    assert "이미지에서 읽은 값으로 맞지 않은 항목" not in v.answer_guide
 
 
 def test_image_unverified_wins_over_partial():

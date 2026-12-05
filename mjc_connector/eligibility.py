@@ -713,7 +713,7 @@ def evaluate(
             d_day=(extraction.apply_end.value - today).days,
         )
 
-    guide = answer_guide(verdict, confidence, reasons, has_attachments)
+    guide = answer_guide(verdict, confidence, reasons, has_attachments, has_body_images)
     return Verdict(
         verdict=verdict,
         confidence=confidence,
@@ -725,7 +725,9 @@ def evaluate(
     )
 
 
-def answer_guide(verdict: str, confidence: str, reasons: list[Reason], has_attachments: bool) -> str:
+def answer_guide(
+    verdict: str, confidence: str, reasons: list[Reason], has_attachments: bool, has_body_images: bool = True
+) -> str:
     """판정 결과에 붙는 답변 안내를 만든다. 조건표는 판정 명세 5절 "답변 안내 조건표"를 따른다.
 
     1. 맨 앞(재판정): 판정이 가능이 아니고, 맞지 않은 판정 필드가 마감 하나뿐이면(불가는 본문 인용 불일치가 있으면
@@ -748,7 +750,10 @@ def answer_guide(verdict: str, confidence: str, reasons: list[Reason], has_attac
     # 센다. 추정 불일치는 불가를 만들지 않아 다음 차수로 다시 판정할 이유를 없애지 않는다.
     # 확인 필요에서는 출처와 관계없이 센다.
     text_mismatched = {r.field for r in judged if r.result == "mismatch" and r.source == "text_quote"}
-    image_mismatched = {r.field for r in judged if r.result == "mismatch" and r.source == "image_read"}
+    # 본문에 이미지가 없는 공지의 '이미지 값'은 불가를 만들지 않고, 확인하라고 할 이미지도 없다.
+    image_mismatched = (
+        {r.field for r in judged if r.result == "mismatch" and r.source == "image_read"} if has_body_images else set()
+    )
     if verdict == "불가":
         mismatched = text_mismatched or image_mismatched
     else:
