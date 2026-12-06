@@ -294,3 +294,16 @@ def test_placeholder_body_of_a_notice_without_text_is_not_used_as_notice_text(mo
     v = tool.evaluate_eligibility("169:BM1:BD1", PROFILE, extraction)
     statuses = next(r for r in v.reasons if r.field == "statuses")
     assert statuses.source == "unverified_quote"
+
+
+def test_notice_without_text_blocks_assumption_and_placeholders_are_known(monkeypatch):
+    """글자·이미지·첨부가 모두 없는 공지는 '적혀 있지 않음'을 판단할 본문이 없으므로 대상을 추정하지 않는다."""
+    assert tool._PLACEHOLDER_BODIES  # MCP가 안내 문구 상수 이름을 바꾸면 여기서 알 수 있다
+    detail = _detail().model_copy(update={"body": tool.notices._IMAGE_ONLY_BODY})
+    monkeypatch.setattr(tool.notices, "get_notice", lambda notice_id: detail)
+    extraction = Extraction.model_validate({"organizer": "school", "apply_end": {"value": "2099-10-31"}})
+    v = tool.evaluate_eligibility("169:BM1:BD1", PROFILE, extraction)
+    for field in ("grades", "departments", "statuses"):
+        r = next(x for x in v.reasons if x.field == field)
+        assert (r.result, r.source) == ("unknown", "missing")
+        assert "본문" in r.evidence

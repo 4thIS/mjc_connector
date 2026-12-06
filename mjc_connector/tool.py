@@ -72,7 +72,8 @@ def evaluate_eligibility(notice_id: str, profile: Profile, extraction: Extractio
     except ValueError:
         posted_on = None
     today = datetime.now(KST).date()
-    body = "" if detail.body in _PLACEHOLDER_BODIES else detail.body
+    no_text = detail.body in _PLACEHOLDER_BODIES
+    body = "" if no_text else detail.body
     return evaluate(
         checked,
         extraction,
@@ -81,6 +82,7 @@ def evaluate_eligibility(notice_id: str, profile: Profile, extraction: Extractio
         posted_on,
         has_attachments=bool(detail.attachments),
         body_truncated=detail.truncated,
+        body_has_no_text=no_text,
         has_body_images=bool(detail.body_images),
     )
 
