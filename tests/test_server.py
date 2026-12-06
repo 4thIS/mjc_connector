@@ -213,3 +213,4 @@ def test_instructions_carry_usage_rules_for_the_host():
     assert "evaluate_eligibility" in text and "단정하지 않는다" in text
     assert "가정하지 않는다" in text and "묻는다" in text
     assert "3개" in text and "좁혀" in text
+    assert "get_notice_image" in text and "show_notice_image" in text  # 이미 연 공지에만(본문은 24시간 캐시)
