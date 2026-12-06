@@ -655,8 +655,11 @@ def evaluate(
     elsewhere = extraction.refers_elsewhere
     reasons_blocked = []
     # 참조 문장은 본문에서 확인됐거나 이미지에서 읽은 경우에만 추정을 막는다(지어낸 참조로 막지 않게).
-    if elsewhere is not None and _has_evidence(elsewhere) and _source(elsewhere, body) != "unverified_quote":
-        reasons_blocked.append(_NOT_ASSUMED_ELSEWHERE)
+    # 본문에 이미지가 없는 공지의 '이미지에서 읽은' 참조는 확인 안 된 참조와 같다(결정 2026-12-06).
+    if elsewhere is not None and _has_evidence(elsewhere):
+        src = _source(elsewhere, body)
+        if src == "text_quote" or (src == "image_read" and has_body_images):
+            reasons_blocked.append(_NOT_ASSUMED_ELSEWHERE)
     if has_attachments:
         reasons_blocked.append(_NOT_ASSUMED_ATTACHMENT)
     if body_truncated:
@@ -686,6 +689,11 @@ def evaluate(
     # 본문에 이미지가 없는 공지에서 '이미지에서 읽었다'는 값은 읽을 이미지가 없으므로 근거로 쓰지 않는다(확인 안 됨).
     if not has_body_images:
         reasons = [_without_image_evidence(r) for r in reasons]
+        # 값은 비었고 '이미지에 대상이 적혀 있다'는 근거만 있는 필드도 근거로 쓰지 않는다.
+        for i, r in enumerate(reasons):
+            cond = getattr(extraction, r.field)
+            if r.source == "unrecognized_value" and cond.value is None and _source(cond, body) == "image_read":
+                reasons[i] = Reason(field=r.field, result="unknown", source="unverified_quote", evidence=_NO_BODY_IMAGE_NOTE)
     judged = [r for r in reasons if r.field in _JUDGED]
     # 내용 없는 조건(공백)은 학생에게 전할 것이 없으므로 판정에서 뺀다.
     others = [_other_condition(c, body) for c in extraction.other_conditions if c.text.strip()]

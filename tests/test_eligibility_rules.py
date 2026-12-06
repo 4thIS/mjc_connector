@@ -105,6 +105,7 @@ def test_t38_other_condition_evidence_is_checked_like_other_fields():
         {
             "organizer": "school",
             "apply_end": END,
+            "images_checked": True,  # 대상은 추정으로 맞고, 범위 밖 조건 때문에 확인 필요가 되는지 본다
             "other_conditions": [
                 {"text": "미혼", "from_image": True},
                 {"text": "소득 8분위 이하", "quote": "본문에 없는 문장"},
@@ -198,8 +199,11 @@ def test_t45_null_value_with_target_quote_is_not_assumed():
     assert v.verdict == "확인 필요"
     r = _reason(v, "grades")
     assert (r.result, r.source) == ("unknown", "unrecognized_value")
-    v = _run({"organizer": "school", "grades": {"value": None, "from_image": True}, "apply_end": END})
+    v = _run_img({"organizer": "school", "grades": {"value": None, "from_image": True}, "apply_end": END})
     assert _reason(v, "grades").source == "unrecognized_value"
+    # 본문 이미지가 없는 공지면 '이미지에 적혀 있다'는 근거를 쓰지 않는다(확인 안 됨, 결정 2026-12-06)
+    v = _run({"organizer": "school", "grades": {"value": None, "from_image": True}, "apply_end": END})
+    assert (_reason(v, "grades").result, _reason(v, "grades").source) == ("unknown", "unverified_quote")
 
 
 def _run_unread(**flags):
@@ -350,14 +354,23 @@ def test_t59_blank_other_condition_text_is_ignored():
 
 
 def test_t60_assumed_note_is_kept_when_check_needed():
-    v = _run({"organizer": "school", "apply_end": END, "other_conditions": [{"text": "미혼", "from_image": True}]})
+    v = _run_img(
+        {"organizer": "school", "apply_end": END, "images_checked": True, "other_conditions": [{"text": "미혼", "from_image": True}]}
+    )
     assert v.verdict == "확인 필요"
+    assert v.other_conditions[0].source == "image_read"
     assert "추정" in v.answer_guide
 
 
 def test_t61_unverified_reference_does_not_block_assumption():
     v = _run({"organizer": "school", "apply_end": END, "refers_elsewhere": {"quote": "본문에 없는 참조 문장"}})
     assert v.verdict == "가능"
+
+
+def test_t61b_image_reference_without_body_images_does_not_block_assumption():
+    """본문 이미지가 없는 공지의 '이미지에서 읽은' 참조는 확인 안 된 참조와 같이 추정을 막지 않는다."""
+    v = _run({"organizer": "school", "apply_end": END, "refers_elsewhere": {"from_image": True}})
+    assert (v.verdict, v.confidence) == ("가능", "assumed")
 
 
 def test_t62_all_block_reasons_are_listed():
