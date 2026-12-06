@@ -1144,6 +1144,9 @@ def test_t16f_year_in_the_quote_is_checked_without_a_posted_date():
 
 
 def test_t16g_unread_format_still_rejects_a_wrong_year():
-    body = BODY.replace("2026.10.15", "10. 26. 10. 30.")
-    assert _start_reason(body, "10. 26.", "2026-10-26", date(2026, 10, 1), TODAY).source == "text_quote"
-    assert _start_reason(body, "10. 26.", "2025-10-26", date(2026, 10, 1), TODAY).source == "unverified_quote"
+    # 날짜 추출이 읽지 못하는 표기('1-5(화)')는 명세 3절 9번 C의 '읽지 못한 표기' 경로로 간다.
+    # 그 경로에서도 연도 규칙이 해를 넘겨 적용되는지 본다(12월 작성 공지의 1월 마감은 다음 해).
+    assert body_dates("1-5(화)", date(2026, 12, 20)) == set()
+    body = "대상: 전 학과 2학년 재학생. 신청 마감 1-5(화)"
+    assert _end_reason(body, "1-5(화)", "2027-01-05", date(2026, 12, 20)).source == "text_quote"
+    assert _end_reason(body, "1-5(화)", "2026-01-05", date(2026, 12, 20)).source == "unverified_quote"
