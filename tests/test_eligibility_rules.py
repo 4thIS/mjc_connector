@@ -15,6 +15,11 @@ def _run(fields: dict, body=BODY, profile=PROFILE, today=TODAY):
     return evaluate(parse_profile(profile), Extraction.model_validate(fields), body, today)
 
 
+def _run_img(fields: dict, body=BODY, profile=PROFILE, today=TODAY):
+    """본문 이미지가 있는 공지로 판정한다(이미지에서 읽은 값은 이런 공지에서만 근거가 된다)."""
+    return evaluate(parse_profile(profile), Extraction.model_validate(fields), body, today, has_body_images=True)
+
+
 def _reason(verdict, field):
     return next(r for r in verdict.reasons if r.field == field)
 
@@ -96,7 +101,7 @@ def test_t37_other_conditions_do_not_soften_a_rejection():
 
 
 def test_t38_other_condition_evidence_is_checked_like_other_fields():
-    v = _run(
+    v = _run_img(
         {
             "organizer": "school",
             "apply_end": END,
@@ -236,7 +241,7 @@ def test_t50_checked_images_allow_assumption_but_not_definitively():
 
 def test_t51_image_values_guide_says_not_definitive():
     body = "대상: 전 학과. " + BODY
-    v = _run(
+    v = _run_img(
         {
             "grades": {"value": [2], "from_image": True},
             "departments": {"value": "ANY", "quote": "전 학과"},
@@ -257,9 +262,9 @@ def test_t48_other_condition_sources_lower_confidence():
         "statuses": {"value": ["재학"], "quote": "재학생"},
         "apply_end": END,
     }
-    v = _run({**fields, "other_conditions": [{"text": "소득 8분위", "quote": "본문에 없는 문장"}]}, body=body)
+    v = _run_img({**fields, "other_conditions": [{"text": "소득 8분위", "quote": "본문에 없는 문장"}]}, body=body)
     assert v.confidence == "partial"
-    v = _run({**fields, "other_conditions": [{"text": "미혼", "from_image": True}]}, body=body)
+    v = _run_img({**fields, "other_conditions": [{"text": "미혼", "from_image": True}]}, body=body)
     assert v.confidence == "image_unverified"
 
 

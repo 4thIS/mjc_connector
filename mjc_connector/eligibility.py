@@ -120,8 +120,8 @@ class Deadline(BaseModel):
 class Verdict(BaseModel):
     verdict: Literal["가능", "불가", "확인 필요"]
     confidence: Literal["verified", "image_unverified", "partial", "assumed"] = Field(
-        description="verified: 모든 근거가 본문 인용 / image_unverified: 이미지에서 읽은 값이 판정에 "
-        "쓰임 / partial: 근거가 없거나 확인되지 않은 값이 있음 / assumed: 공지에 적혀 있지 않은 대상을 "
+        description="verified: 모든 근거가 본문 인용(불가는 본문 인용 불일치가 있으면 이미지 값이 섞여도 verified) "
+        "/ image_unverified: 이미지에서 읽은 값이 판정에 쓰임 / partial: 근거가 없거나 확인되지 않은 값이 있음 / assumed: 공지에 적혀 있지 않은 대상을 "
         "규칙으로 채움(추정)"
     )
     reasons: list[Reason]
@@ -621,6 +621,18 @@ def _other_condition(condition: OtherCondition, body: str) -> OtherConditionResu
     return OtherConditionResult(text=condition.text, source=source, evidence=_evidence(condition, source, note))
 
 
+_NO_BODY_IMAGE_NOTE = "본문에 이미지가 없는 공지라, 이미지에서 읽었다는 값을 근거로 쓰지 않았습니다. 원문을 확인하세요."
+
+
+def _without_image_evidence(item):
+    """본문 이미지가 없는 공지의 image_read 근거를 '확인 안 됨'으로 바꾼다. 판정 필드는 값도 unknown으로 둔다."""
+    if item.source != "image_read":
+        return item
+    if isinstance(item, Reason):
+        return Reason(field=item.field, result="unknown", source="unverified_quote", evidence=_NO_BODY_IMAGE_NOTE)
+    return item.model_copy(update={"source": "unverified_quote", "evidence": _NO_BODY_IMAGE_NOTE})
+
+
 # 판정에 쓰는 필드. apply_start는 "아직 기간 전" 안내에만 쓴다(명세 4절).
 _JUDGED = ("grades", "departments", "statuses", "apply_end")
 
@@ -671,9 +683,14 @@ def evaluate(
         _date("apply_start", extraction.apply_start, today, body, posted_on),
         _date("apply_end", extraction.apply_end, today, body, posted_on),
     ]
+    # 본문에 이미지가 없는 공지에서 '이미지에서 읽었다'는 값은 읽을 이미지가 없으므로 근거로 쓰지 않는다(확인 안 됨).
+    if not has_body_images:
+        reasons = [_without_image_evidence(r) for r in reasons]
     judged = [r for r in reasons if r.field in _JUDGED]
     # 내용 없는 조건(공백)은 학생에게 전할 것이 없으므로 판정에서 뺀다.
     others = [_other_condition(c, body) for c in extraction.other_conditions if c.text.strip()]
+    if not has_body_images:
+        others = [_without_image_evidence(c) for c in others]
 
     # 공지에서 읽은 값(본문 인용·이미지)이 맞지 않으면 불가. 이미지 값으로 나온 불가는 확정이 아니라고 안내한다
     # (결정 2026-12-05). 추정한 대상과 맞지 않는 것은 불가로 만들지 않는다. 본문에 이미지가 없는 공지에서

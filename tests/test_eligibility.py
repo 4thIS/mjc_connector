@@ -33,6 +33,11 @@ def _run(extraction=None, body=BODY, profile=PROFILE, today=TODAY, images=False)
     return evaluate(parse_profile(profile), extraction or _extraction(), body, today, has_body_images=images)
 
 
+def _run_img(*args, **kwargs):
+    """본문 이미지가 있는 공지로 판정한다(이미지에서 읽은 값은 이런 공지에서만 근거가 된다)."""
+    return _run(*args, images=True, **kwargs)
+
+
 def _reason(verdict, field):
     return next(r for r in verdict.reasons if r.field == field)
 
@@ -116,7 +121,7 @@ def test_t16c_does_not_match_day_inside_a_longer_number():
 
 
 def test_t16c_image_dates_are_not_cross_checked():
-    v = _run(_extraction(apply_end={"value": "2026-11-06", "from_image": True}))
+    v = _run_img(_extraction(apply_end={"value": "2026-11-06", "from_image": True}))
     assert _reason(v, "apply_end").source == "image_read"
 
 
@@ -146,7 +151,7 @@ def test_t08_all_from_image_match():
             "apply_end": "2026-10-31",
         }.items()
     }
-    v = _run(Extraction.model_validate(fields))
+    v = _run_img(Extraction.model_validate(fields))
     assert v.verdict == "가능"
     assert v.confidence == "image_unverified"
 
@@ -370,7 +375,7 @@ def test_t05b_missing_start_date_is_ignored_in_verdict():
 
 def test_t08_image_match_reasons_tell_to_check_original():
     """이미지 유래 값이 판정에 쓰이면 reasons에 원본 확인 안내가 들어간다(5절)."""
-    v = _run(_extraction(grades={"value": [2], "from_image": True}))
+    v = _run_img(_extraction(grades={"value": [2], "from_image": True}))
     assert v.verdict == "가능"
     assert v.confidence == "image_unverified"
     assert "원본" in _reason(v, "grades").evidence
@@ -395,7 +400,7 @@ def test_no_body_images_text_rejection_does_not_ask_to_check_an_image():
 
 def test_image_unverified_wins_over_partial():
     """image_read와 unverified_quote가 함께 있으면 confidence는 image_unverified다(4절)."""
-    v = _run(
+    v = _run_img(
         _extraction(
             grades={"value": [2], "from_image": True},
             statuses={"value": ["재학"], "quote": "본문에 없는 인용"},
@@ -498,14 +503,14 @@ def test_t66c_image_based_possible_before_start_does_not_say_can_do():
             "apply_end": "2026-10-31",
         }.items()
     }
-    v = _run(Extraction.model_validate(fields))
+    v = _run_img(Extraction.model_validate(fields))
     assert (v.verdict, v.confidence) == ("가능", "image_unverified")
     assert "기간 시작 전" in v.answer_guide and "시작일부터 할 수 있다" not in v.answer_guide
 
 
 
 def test_t66d_start_read_from_image_does_not_say_can_do():
-    v = _run(_extraction(apply_start={"value": "2026-10-25", "from_image": True}))
+    v = _run_img(_extraction(apply_start={"value": "2026-10-25", "from_image": True}))
     assert v.verdict == "가능"
     assert "시작일부터 할 수 있다" not in v.answer_guide and "기간 시작 전" in v.answer_guide
 
@@ -1056,3 +1061,18 @@ def test_line_breaks_inside_a_sentence_keep_the_range_year():
     quote = "신청기간 : 2026.03.18.(수) ~ 03.24.(화)"
     assert _end_reason(body, quote, "2026-03-24", date(2026, 3, 17)).source == "text_quote"
     assert _end_reason(body, quote, "2025-03-24", date(2026, 3, 17)).source == "unverified_quote"
+
+
+def test_image_value_match_without_body_images_is_not_trusted():
+    """본문 이미지가 없는 공지에서 '이미지에서 읽었다'는 값은 근거로 쓰지 않는다. 맞아도 가능이 아니라 확인 필요."""
+    v = _run(_extraction(grades={"value": [2], "from_image": True}), images=False)
+    assert v.verdict == "확인 필요"
+    r = _reason(v, "grades")
+    assert (r.result, r.source) == ("unknown", "unverified_quote")
+    assert "원본 이미지" not in v.answer_guide
+
+
+def test_image_deadline_without_body_images_does_not_mention_an_image():
+    v = _run(_extraction(apply_end={"value": "2026-10-19", "from_image": True}), images=False)
+    assert v.verdict == "확인 필요"
+    assert "이미지에서 읽은 기간" not in v.answer_guide

@@ -44,6 +44,8 @@ def evaluate_eligibility(notice_id: str, profile: Profile, extraction: Extractio
 
     결과의 verdict는 "가능" / "불가" / "확인 필요"다. reasons의 근거와 deadline(마감·D-day)을 함께
     전하고, 이미지에서 읽은 값이 쓰였으면(confidence가 image_unverified) 원본을 확인하라고 안내한다.
+    본문 인용으로 확정된 불가(verified)에도 이미지 값이 섞일 수 있으니, 그때는 answer_guide를 따라 그 항목을 확인하라고 한다.
+    본문에 이미지가 없는 공지에서 from_image로 넘긴 값은 근거로 쓰이지 않는다(확인 안 됨).
     confidence가 assumed면 공지에 적혀 있지 않은 대상을 규칙으로 추정했다는 점과 reasons의 추정 근거를 함께 말한다.
     이 판정은 공지 원문을 대신하지 않으므로, 최종 확인은 원문과 담당 부서로 하도록 안내한다.
 
