@@ -2,5 +2,5 @@
 *.sh text eol=lf
 *.service text eol=lf
 
-# 테스트 fixture는 학교 응답 바이트 그대로 둔다(줄바꿈 변환 금지, hackathon_mjc_mcp와 같은 규칙).
+# 테스트 fixture는 MCP 리포에서 복사한 바이트 그대로 둔다(줄바꿈 변환 금지, hackathon_mjc_mcp와 같은 규칙).
 tests/fixtures/** -text

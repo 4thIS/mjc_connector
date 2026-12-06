@@ -88,7 +88,13 @@ def test_demo_calendar_works_on_the_fixture(school, monkeypatch):
 
 
 # 두 리포의 도구 이름은 모두 이 동사로 시작한다(search_notices, get_syllabus, list_departments, show_notice_image 등).
-_TOOL_NAME = re.compile(r"\b(?:get|search|list|show|evaluate)_[a-z_]+\b")
+# 경계는 ASCII로 잡는다. \b는 한글도 단어 글자로 봐서 "search_notices로"처럼 조사가 붙은 이름을 놓친다.
+_TOOL_NAME = re.compile(r"(?<![A-Za-z0-9_])(?:get|search|list|show|evaluate)_[a-z_]+(?![A-Za-z0-9_])")
+
+
+def test_tool_name_pattern_finds_names_followed_by_korean_particles():
+    text = "search_notices로 찾고 get_library_seats를 쓰세요. (list_departments)"
+    assert _TOOL_NAME.findall(text) == ["search_notices", "get_library_seats", "list_departments"]
 
 
 @pytest.mark.parametrize("mcp", [server.mcp, server.demo], ids=["public", "demo"])
