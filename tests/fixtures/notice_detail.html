@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<!-- 직접 만든 예시 데이터(실제 학교 페이지가 아님). 테스트가 지켜야 할 구조 특징만 실제 페이지와 맞췄다. -->
+<html><head><meta charset="utf-8"><title>공지 예시</title></head><body>
+<div class="board_view">
+<h2 class="tit">예시 이미지 공지</h2>
+<table class="tbl_data">
+<caption> 게시글 정보 </caption>
+<colgroup><col/><col/><col/><col/><col/><col/></colgroup>
+<tbody>
+<tr>
+<th id="tb1_cel_2_1">작성자</th>
+<td>
+		예시학사팀
+	</td>
+<th id="tb1_cel_2_3">조회수</th>
+<td>123</td>
+<th id="tb1_cel_2_5">날짜</th>
+<td>2026-08-01</td>
+</tr>
+<tr>
+<th>첨부파일</th>
+<td colspan="5">
+<!-- 첨부 목록 -->
+<script type="text/javascript">
+	var fileCnt = 0;
+	function fn_egov_downFile(a, b) { return false; }
+</script>
+<!-- 숨은 값 -->
+<input type="hidden" name="example"/>
+<input type="hidden" id="fileListCnt" value="0"/>
+<!-- 목록 -->
+<p><img alt="" src="/example/icon_file.gif"/> <a href="javascript:fn_egov_downFile('FILE_EXAMPLE','0');">예시안내문.hwp</a></p>
+<p><img alt="" src="/example/icon_file.gif"/> <a href="javascript:fn_egov_downFile('FILE_EXAMPLE','1');">예시신청서.pdf</a></p>
+<p><img alt="" src="/example/icon_file.gif"/> <a href="javascript:fn_egov_downFile('FILE_EXAMPLE','2');">예시 서식.zip</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+<div id="divMemo" class="memo">
+<!-- 본문 시작 --><!-- <img alt="개발 확인 사항" src="/example/x.png"> -->
+<br/>
+<p><img alt="external_image" src="https://mjcms.mjc.ac.kr/upload/example/poster_a.png"/></p>
+<p><img alt="external_image" src="https://mjcms.mjc.ac.kr/upload/example/poster_b.png"/></p>
+<p><img alt="external_image" src="https://mjcms.mjc.ac.kr/upload/example/poster_c.png"/></p>
+<p><img alt="external_image" src="https://mjcms.mjc.ac.kr/upload/example/poster_d.png"/></p>
+<p>&nbsp;</p>
+</div>
+</div>
+</body></html>
