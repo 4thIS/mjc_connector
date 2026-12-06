@@ -720,14 +720,22 @@ def test_t16f_value_year_must_match_the_year_in_the_quote():
 
 
 def test_t16g_unread_format_does_not_reject_a_quoted_date():
-    # 추출기가 '10. 26. 10. 30.'의 10/26을 못 읽어도, 인용에 월·일이 있으면 걸러내지 않는다
-    body = BODY.replace("2026.10.15", "10. 26. 10. 30.")
+    # 날짜 추출이 읽지 못하는 표기('10-26(월)')여도 인용에 월·일이 있으면 걸러내지 않고, 연도는 작성일 규칙으로 맞춘다
+    # (명세 3절 9번 C의 '읽지 못한 표기' 경로). 인용 '10. 26.'은 추출이 읽어 버려 이 경로를 지나지 않았다.
+    assert body_dates("10-26(월)", date(2026, 10, 1)) == set()
+    body = BODY.replace("2026.10.15", "10-26(월)")
     v = evaluate(
         parse_profile(PROFILE),
-        _extraction(apply_start={"value": "2026-10-26", "quote": "10. 26."}),
+        _extraction(apply_start={"value": "2026-10-26", "quote": "10-26(월)"}),
         body, TODAY, posted_on=date(2026, 10, 1),
     )
     assert _reason(v, "apply_start").source == "text_quote"
+    v = evaluate(
+        parse_profile(PROFILE),
+        _extraction(apply_start={"value": "2025-10-26", "quote": "10-26(월)"}),
+        body, TODAY, posted_on=date(2026, 10, 1),
+    )
+    assert _reason(v, "apply_start").source == "unverified_quote"
 
 
 

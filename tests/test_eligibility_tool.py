@@ -282,3 +282,15 @@ def test_unreadable_posted_on_still_judges(monkeypatch, posted_on):
         tool.notices, "get_notice", lambda notice_id: _detail().model_copy(update={"posted_on": posted_on})
     )
     assert tool.evaluate_eligibility(_ID, PROFILE, EXTRACTION).verdict == "가능"
+
+
+def test_placeholder_body_of_a_notice_without_text_is_not_used_as_notice_text(monkeypatch):
+    """글자가 없는 공지는 get_notice가 안내 문구를 본문 자리에 넣는다. 그 문구를 공지 원문으로 인용해도 근거로 쓰지 않는다."""
+    placeholder = tool.notices._IMAGE_ONLY_BODY
+    detail = _detail().model_copy(update={"body": placeholder, "body_images": ["https://www.mjc.ac.kr/a.png"]})
+    monkeypatch.setattr(tool.notices, "get_notice", lambda notice_id: detail)
+    quote = placeholder.strip()[:20]
+    extraction = Extraction.model_validate({"refers_elsewhere": {"quote": quote}, "statuses": {"value": ["재학"], "quote": quote}})
+    v = tool.evaluate_eligibility("169:BM1:BD1", PROFILE, extraction)
+    statuses = next(r for r in v.reasons if r.field == "statuses")
+    assert statuses.source == "unverified_quote"
