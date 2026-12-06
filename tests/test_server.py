@@ -205,3 +205,11 @@ def test_budget_wrapper_blocks_the_third_school_request():
         raise AssertionError("세 번째 요청이 막히지 않았다")
     finally:
         limits.reset()
+
+
+def test_instructions_carry_usage_rules_for_the_host():
+    """dh-37: 해당 여부는 판정 도구로만 말하고, 학생이 말하지 않은 정보는 가정하지 않으며, 한 질문에 여는 공지 수를 줄인다."""
+    text = server.instructions("")
+    assert "evaluate_eligibility" in text and "단정하지 않는다" in text
+    assert "가정하지 않는다" in text and "묻는다" in text
+    assert "3개" in text and "좁혀" in text

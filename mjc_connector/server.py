@@ -48,6 +48,16 @@ LOCAL_ORIGINS = ["http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*"]
 
 
 
+# 호스트 AI가 도구를 쓸 때 지킬 규칙(dh-37). 시험(dh-10)에서 판정 도구 없이 "신청 가능"이라고 단정하거나,
+# 학생이 말하지 않은 재학 상태를 가정하거나, 한 질문에 공지 본문을 8~9개 열어 학교 요청이 15회 넘게 나간 일이 있었다.
+USAGE_RULES = (
+    " 도구를 쓸 때의 규칙: (1) 학생이 어떤 공지에 해당되는지(신청·참여할 수 있는지)는 evaluate_eligibility의 판정으로만"
+    " 말하고, 판정하지 않은 공지는 해당 여부를 단정하지 않는다. (2) 학생이 말하지 않은 학과·학년·재학 상태는 가정하지"
+    " 않는다. 판정에 필요하면 먼저 묻는다. (3) 학교 서버의 부담을 줄이려고 한 질문에서 공지 본문(get_notice)은 3개까지만"
+    " 연다. 더 필요하면 찾은 공지 제목을 보여 주고 학생에게 좁혀 달라고 한다."
+)
+
+
 def instructions(survey_url: str | None = None) -> str:
     """서비스 설명(학교 공식 서비스가 아님)과, 시험 운영 중이면 설문 주소를 AI에게 알려 둔다(MJC_SURVEY_URL).
 
@@ -56,6 +66,7 @@ def instructions(survey_url: str | None = None) -> str:
     """
     url = os.environ.get("MJC_SURVEY_URL", "") if survey_url is None else survey_url
     text = f"{SERVICE_TITLE}: 명지전문대 공지 게시판의 공개 글을 찾아 주고 공지가 학생에게 해당되는지 판정하는 경진대회 시제품이다. {DISCLAIMER}"
+    text += USAGE_RULES
     if url.strip():
         text += (
             f" 사용 의견을 받는 설문 주소는 {url.strip()} 이다."
