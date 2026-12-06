@@ -477,6 +477,7 @@ _ASSUMED_ENROLLED = "교내 공지에 대상 재학 상태가 적혀 있지 않�
 _NOT_ASSUMED_ATTACHMENT = "공지에 적혀 있지 않고, 읽지 않은 첨부 파일에 있을 수 있어 대상을 추정하지 않았습니다."
 _NOT_ASSUMED_ELSEWHERE = "공지가 대상·조건을 다른 곳에서 보라고 안내해, 대상을 추정하지 않았습니다."
 _NOT_ASSUMED_TRUNCATED = "공지 본문이 길어 잘려서, 잘린 부분에 대상이 있을 수 있어 추정하지 않았습니다."
+_NOT_ASSUMED_NO_TEXT = "공지 본문에 글이 없어, 대상이 적혀 있는지 알 수 없어 추정하지 않았습니다."
 _NOT_ASSUMED_IMAGES = "공지 본문에 이미지가 있는데 이미지를 읽었다는 표시가 없어, 이미지에 대상이 있을 수 있어 추정하지 않았습니다."
 _IMAGE_CHECKED_NOTE = " 본문 이미지는 AI가 읽은 결과에 기대므로 원본 이미지를 확인하세요."
 _NOT_MAPPED = "대상을 적은 근거는 있지만 값으로 옮기지 못해 판정에 쓰지 않았습니다."
@@ -645,6 +646,7 @@ def evaluate(
     posted_on: date | None = None,
     has_attachments: bool = False,
     body_truncated: bool = False,
+    body_has_no_text: bool = False,
     has_body_images: bool = False,
 ) -> Verdict:
     """프로필과 추출값으로 공지 해당 여부를 판정한다.
@@ -664,6 +666,10 @@ def evaluate(
         reasons_blocked.append(_NOT_ASSUMED_ATTACHMENT)
     if body_truncated:
         reasons_blocked.append(_NOT_ASSUMED_TRUNCATED)
+    # 본문에 글이 없으면(get_notice가 안내 문구를 넣은 공지) '적혀 있지 않음'을 판단할 수 없다.
+    # 이미지가 있는 공지는 아래 이미지 규칙(images_checked)이 대신 판단한다.
+    if body_has_no_text and not has_body_images:
+        reasons_blocked.append(_NOT_ASSUMED_NO_TEXT)
     if has_body_images and not extraction.images_checked:
         reasons_blocked.append(_NOT_ASSUMED_IMAGES)
     blocked = " ".join(reasons_blocked) or None

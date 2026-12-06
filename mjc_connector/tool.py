@@ -11,6 +11,12 @@ from tools import notices
 
 KST = timezone(timedelta(hours=9))
 
+# 글자가 없는 공지면 get_notice는 본문 자리에 안내 문구를 넣는다. 이 문구는 공지 원문이 아니므로 판정의 본문으로 쓰지 않는다
+# (AI가 이 문구를 인용해도 근거가 되지 않게). _EMPTY_BODY는 MCP 리포 ms-05부터 생긴다.
+_PLACEHOLDER_BODIES = frozenset(
+    text for text in (getattr(notices, "_IMAGE_ONLY_BODY", None), getattr(notices, "_EMPTY_BODY", None)) if text
+)
+
 
 def evaluate_eligibility(notice_id: str, profile: Profile, extraction: Extraction) -> Verdict:
     """학교 공지가 이 학생에게 해당되는지 판정한다. 판정은 이 도구(코드)가 한다.
@@ -66,14 +72,17 @@ def evaluate_eligibility(notice_id: str, profile: Profile, extraction: Extractio
     except ValueError:
         posted_on = None
     today = datetime.now(KST).date()
+    no_text = detail.body in _PLACEHOLDER_BODIES
+    body = "" if no_text else detail.body
     return evaluate(
         checked,
         extraction,
-        detail.body,
+        body,
         today,
         posted_on,
         has_attachments=bool(detail.attachments),
         body_truncated=detail.truncated,
+        body_has_no_text=no_text,
         has_body_images=bool(detail.body_images),
     )
 
