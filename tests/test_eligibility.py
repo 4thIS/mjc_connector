@@ -1086,3 +1086,64 @@ def test_t65d_image_deadline_without_body_images_does_not_mention_an_image():
     v = _run(_extraction(apply_end={"value": "2026-10-19", "from_image": True}), images=False)
     assert v.verdict == "확인 필요"
     assert "이미지에서 읽은 기간" not in v.answer_guide
+
+
+# --- T16~T16g 보강(mj-07): 판정 함수 수준에서 연도 규칙의 경계와 빠진 방향 ---
+
+
+def _start_reason(body, quote, value, posted, today):
+    v = evaluate(
+        parse_profile(PROFILE),
+        _extraction(apply_start={"value": value, "quote": quote}, apply_end={"value": None}),
+        body, today, posted_on=posted,
+    )
+    return _reason(v, "apply_start")
+
+
+def test_t16b_december_post_january_deadline_is_next_year():
+    body = "대상: 전 학과 2학년 재학생. 신청 마감 1. 5.(화)"
+    assert _end_reason(body, "1. 5.(화)", "2027-01-05", date(2026, 12, 20)).source == "text_quote"
+    assert _end_reason(body, "1. 5.(화)", "2026-01-05", date(2026, 12, 20)).source == "unverified_quote"
+
+
+def test_t16b_january_post_december_start_is_last_year_only_for_the_start():
+    body = "대상: 전 학과 2학년 재학생. 접수 12. 28.(월) ~ 1. 10.(일)"
+    quote = "12. 28.(월) ~ 1. 10.(일)"
+    assert _start_reason(body, quote, "2026-12-28", date(2027, 1, 3), date(2027, 1, 4)).source == "text_quote"
+    assert _start_reason(body, quote, "2027-12-28", date(2027, 1, 3), date(2027, 1, 4)).source == "unverified_quote"
+    assert _end_reason(body, quote, "2027-01-10", date(2027, 1, 3)).source == "text_quote"
+    assert _end_reason(body, quote, "2026-01-10", date(2027, 1, 3)).source == "unverified_quote"
+
+
+@pytest.mark.parametrize(
+    "deadline, expected_year",
+    [("10. 2.", 2026), ("10. 1.", 2027)],  # 작성일 11/1 기준 30일 전은 그해, 31일 전은 다음 해
+)
+def test_t16b_grace_window_boundary_is_30_days(deadline, expected_year):
+    month, day = (int(x) for x in deadline.rstrip(".").split("."))
+    assert body_dates(f"마감 {deadline}", date(2026, 11, 1)) == {date(expected_year, month, day)}
+
+
+def test_t16d_wrong_future_year_is_caught():
+    body = BODY.replace("2026.10.31", "10.31")
+    v = evaluate(
+        parse_profile(PROFILE), _extraction(apply_end={"value": "2027-10-31", "quote": "10.31"}),
+        body, TODAY, posted_on=date(2026, 10, 1),
+    )
+    assert _reason(v, "apply_end").source == "unverified_quote"
+    assert v.verdict == "확인 필요"
+
+
+def test_t16f_year_in_the_quote_is_checked_without_a_posted_date():
+    body = "대상: 전 학과 2학년 재학생. 마감 2025.10.31."
+    extraction = lambda value: _extraction(apply_start={"value": None}, apply_end={"value": value, "quote": "2025.10.31"})
+    v = evaluate(parse_profile(PROFILE), extraction("2026-10-31"), body, TODAY)
+    assert _reason(v, "apply_end").source == "unverified_quote"
+    v = evaluate(parse_profile(PROFILE), extraction("2025-10-31"), body, TODAY)
+    assert _reason(v, "apply_end").source == "text_quote" and _reason(v, "apply_end").result == "mismatch"
+
+
+def test_t16g_unread_format_still_rejects_a_wrong_year():
+    body = BODY.replace("2026.10.15", "10. 26. 10. 30.")
+    assert _start_reason(body, "10. 26.", "2026-10-26", date(2026, 10, 1), TODAY).source == "text_quote"
+    assert _start_reason(body, "10. 26.", "2025-10-26", date(2026, 10, 1), TODAY).source == "unverified_quote"
