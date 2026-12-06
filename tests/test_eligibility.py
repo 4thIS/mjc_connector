@@ -1063,16 +1063,26 @@ def test_line_breaks_inside_a_sentence_keep_the_range_year():
     assert _end_reason(body, quote, "2025-03-24", date(2026, 3, 17)).source == "unverified_quote"
 
 
-def test_image_value_match_without_body_images_is_not_trusted():
+def test_t08b_all_image_values_without_body_images_are_not_trusted():
     """본문 이미지가 없는 공지에서 '이미지에서 읽었다'는 값은 근거로 쓰지 않는다. 맞아도 가능이 아니라 확인 필요."""
-    v = _run(_extraction(grades={"value": [2], "from_image": True}), images=False)
-    assert v.verdict == "확인 필요"
-    r = _reason(v, "grades")
-    assert (r.result, r.source) == ("unknown", "unverified_quote")
+    fields = {
+        name: {"value": spec, "from_image": True}
+        for name, spec in {
+            "grades": [2],
+            "departments": ["정보통신공학과"],
+            "statuses": ["재학"],
+            "apply_start": "2026-10-15",
+            "apply_end": "2026-10-31",
+        }.items()
+    }
+    v = _run(Extraction.model_validate(fields), images=False)
+    assert v.verdict == "확인 필요" and v.deadline is None
+    for name in ("grades", "departments", "statuses", "apply_end"):
+        assert (_reason(v, name).result, _reason(v, name).source) == ("unknown", "unverified_quote")
     assert "원본 이미지" not in v.answer_guide
 
 
-def test_image_deadline_without_body_images_does_not_mention_an_image():
+def test_t65d_image_deadline_without_body_images_does_not_mention_an_image():
     v = _run(_extraction(apply_end={"value": "2026-10-19", "from_image": True}), images=False)
     assert v.verdict == "확인 필요"
     assert "이미지에서 읽은 기간" not in v.answer_guide

@@ -120,7 +120,7 @@ class Deadline(BaseModel):
 class Verdict(BaseModel):
     verdict: Literal["가능", "불가", "확인 필요"]
     confidence: Literal["verified", "image_unverified", "partial", "assumed"] = Field(
-        description="verified: 모든 근거가 본문 인용(불가는 본문 인용 불일치가 있으면 이미지 값이 섞여도 verified) "
+        description="verified: 모든 근거가 본문 인용(불가는 본문 인용 불일치가 하나라도 있으면 다른 근거와 관계없이 verified) "
         "/ image_unverified: 이미지에서 읽은 값이 판정에 쓰임 / partial: 근거가 없거나 확인되지 않은 값이 있음 / assumed: 공지에 적혀 있지 않은 대상을 "
         "규칙으로 채움(추정)"
     )
