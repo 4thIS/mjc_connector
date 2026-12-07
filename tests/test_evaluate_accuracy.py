@@ -181,3 +181,36 @@ def test_untagged_piece_after_an_image_part_stays_an_image_part():
     cell = {"value": ["재학"], "근거": "본문", "근거 문장": "[이미지] 포스터 문구 / 대상: 재학생"}
     extraction = ev.to_extraction(_label(statuses=cell), "대상: 재학생 안내")
     assert extraction.statuses.from_image and extraction.statuses.quote is None
+
+
+@pytest.mark.parametrize("placeholder", sorted(ev._PLACEHOLDER_BODIES))
+def test_placeholder_body_is_judged_like_the_tool(monkeypatch, placeholder):
+    """글자 없는 공지의 안내 문구는 실제 도구처럼 본문으로 쓰지 않고, 글자가 없다는 사실을 판정에 넘긴다."""
+    seen = {}
+    real = ev.evaluate
+
+    def spy(profile, extraction, body, *args, **kwargs):
+        seen.update(kwargs, body=body, extraction=extraction)
+        return real(profile, extraction, body, *args, **kwargs)
+
+    monkeypatch.setattr(ev, "evaluate", spy)
+    cell = {"value": ["재학"], "근거": "본문", "근거 문장": "재학생 대상"}
+    label = _label(**{"본문 형태": "이미지 전용", "statuses": cell})
+    detail = {"body": placeholder, "body_images": ["https://example.com/a.png"], "attachments": [], "truncated": False}
+    ev._verdict(label, detail, ev.PROFILES[0].profile)
+    assert seen["body"] == "" and seen["body_has_no_text"] is True
+    # 글자가 없으므로 본문 인용이 아니라 이미지에서 읽은 값으로 넘어간다
+    assert seen["extraction"].statuses.from_image and seen["extraction"].statuses.quote is None
+
+
+def test_text_body_is_passed_as_it_is(monkeypatch):
+    seen = {}
+    real = ev.evaluate
+
+    def spy(profile, extraction, body, *args, **kwargs):
+        seen.update(kwargs, body=body)
+        return real(profile, extraction, body, *args, **kwargs)
+
+    monkeypatch.setattr(ev, "evaluate", spy)
+    ev._verdict(_label(), {"body": BODY}, ev.PROFILES[0].profile)
+    assert seen["body"] == BODY and seen["body_has_no_text"] is False
