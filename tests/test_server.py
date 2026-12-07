@@ -151,10 +151,10 @@ def test_demo_address_is_opened_only_when_the_key_is_set():
     "bad",
     ["/mcp", "mcp", "..", "short", KEY[:-1], KEY + "0", KEY.upper(), KEY[:-2] + "/.", "{x}" + KEY[3:], KEY[:-1] + " "],
 )
-def test_bad_demo_key_keeps_the_public_address_running(bad, caplog):
-    """시연 경로를 잘못 적어도 알파 주소(/mcp)는 멈추지 않는다. 시연 주소만 열지 않고 경고를 남긴다."""
+def test_bad_demo_key_keeps_the_alpha_address_running(bad, caplog):
+    """시연 키를 잘못 적어도 알파 주소는 멈추지 않는다. 시연 주소만 열지 않고 경고를 남긴다."""
     with caplog.at_level("WARNING"):
-        assert _paths(server.app(bad)) == {"/mcp"}
+        assert _paths(server.app(bad, "fedcba9876543210fedcba9876543210")) == {"/mcp", "/fedcba9876543210fedcba9876543210/mcp"}
     assert "MJC_DEMO_KEY" in caplog.text and bad.strip() not in caplog.text
 
 
@@ -179,6 +179,63 @@ def test_each_path_lists_its_own_tools():
         demo = client.post(f"/{KEY}/mcp", json=body, headers=headers).json()["result"]["tools"]
     assert {t["name"] for t in public} == EXPECTED_TOOLS
     assert {t["name"] for t in demo} == EXPECTED_TOOLS | {"get_academic_calendar"}
+
+
+ALPHA = "fedcba9876543210fedcba9876543210"  # 시험용 알파 키
+PUBLIC = "mjc.example.dev"
+
+
+def _list_tools(app, base_url, path):
+    from starlette.testclient import TestClient
+
+    headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+    with TestClient(app, base_url=base_url) as client:
+        return client.post(path, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers=headers)
+
+
+def test_plain_address_is_refused_from_outside(monkeypatch):
+    """공개 리포에 적혔던 /mcp로는 밖에서 접속할 수 없다. 서버 안(설치 확인)에서만 열린다."""
+    monkeypatch.setenv("MJC_PUBLIC_HOSTS", PUBLIC)
+    assert _list_tools(server.app("", ALPHA), f"https://{PUBLIC}", "/mcp").status_code == 421
+    assert _list_tools(server.app("", ""), f"https://{PUBLIC}", "/mcp").status_code == 421
+    assert _list_tools(server.app("", ALPHA), "http://127.0.0.1:8001", "/mcp").status_code == 200
+
+
+def test_alpha_address_works_from_outside_without_the_calendar(monkeypatch):
+    monkeypatch.setenv("MJC_PUBLIC_HOSTS", PUBLIC)
+    app = server.app(KEY, ALPHA)
+    assert _paths(app) == {"/mcp", f"/{ALPHA}/mcp", f"/{KEY}/mcp"}
+    alpha = _list_tools(app, f"https://{PUBLIC}", f"/{ALPHA}/mcp")
+    assert alpha.status_code == 200 and {t["name"] for t in alpha.json()["result"]["tools"]} == EXPECTED_TOOLS
+
+
+def test_demo_address_still_works_from_outside(monkeypatch):
+    monkeypatch.setenv("MJC_PUBLIC_HOSTS", PUBLIC)
+    demo = _list_tools(server.app(KEY, ALPHA), f"https://{PUBLIC}", f"/{KEY}/mcp")
+    assert {t["name"] for t in demo.json()["result"]["tools"]} == EXPECTED_TOOLS | {"get_academic_calendar"}
+
+
+@pytest.mark.parametrize("bad", ["alpha", "/mcp", "..", ALPHA[:-1], ALPHA.upper(), "{x}" + ALPHA[3:]])
+def test_bad_alpha_key_opens_nothing_outside(bad, caplog):
+    with caplog.at_level("WARNING"):
+        assert _paths(server.app("", bad)) == {"/mcp"}
+    assert "MJC_ALPHA_KEY" in caplog.text and bad not in caplog.text.replace("MJC_ALPHA_KEY", "")
+
+
+def test_same_key_for_both_does_not_open_the_demo(caplog):
+    """두 키가 같으면 알파 참가자가 시연 전용 도구를 쓰거나 주소가 겹치므로 시연 주소를 열지 않는다."""
+    with caplog.at_level("WARNING"):
+        app = server.app(ALPHA, ALPHA)
+    assert [r.path for r in app.routes] == ["/mcp", f"/{ALPHA}/mcp"]
+    assert "MJC_DEMO_KEY" in caplog.text and ALPHA not in caplog.text
+
+
+def test_access_log_is_off(monkeypatch):
+    """접속 기록에는 비밀 주소와 접속 주소(IP)가 남으므로 끈다."""
+    seen = {}
+    monkeypatch.setattr(server.uvicorn, "run", lambda app, **kwargs: seen.update(kwargs))
+    server.main()
+    assert seen["access_log"] is False
 
 
 def test_budget_wrapper_blocks_the_third_school_request():
