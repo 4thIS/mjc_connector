@@ -16,8 +16,10 @@
 - MJC_REQUEST_LOG: 학교 서버 요청 기록 파일(common/limits.py). 시각·성공 여부·실패 종류만 적는다. 하루 상한을
   재시작 뒤에도 이어 세는 데 쓰므로 서비스 설정(deploy/mjc-connector.service)에서 늘 켠다
 - MJC_SURVEY_URL: 시험 운영 설문 주소. 있으면 사용자가 의견·설문을 물을 때 AI가 알려 줄 수 있게 서버 안내문에 넣는다
-- MJC_DEMO_KEY: 시연 주소(/<키>/mcp)의 키. 소문자 hex 32자리(openssl rand -hex 16). 없거나 형식이 틀리면 시연 주소를 열지 않는다.
-  주소를 아는 사람은 누구나 접속할 수 있으므로 리포·문서·화면에 적지 않는다
+- MJC_ALPHA_KEY: 알파 참가자가 쓰는 주소(/<키>/mcp)의 키. 소문자 hex 32자리(openssl rand -hex 16). 없거나 형식이 틀리면
+  밖에서 접속할 수 있는 알파 주소를 열지 않는다. 학교가 알파 참가자에게만 허락했으므로 참가자에게만 직접 알린다
+- MJC_DEMO_KEY: 시연 주소(/<키>/mcp)의 키. 형식은 같고 알파 키와 달라야 한다. 아니면 시연 주소를 열지 않는다
+두 주소 모두 아는 사람은 누구나 접속할 수 있으므로 리포·문서·화면·기록에 적지 않는다. 키 없는 /mcp는 서버 안(설치 확인)에서만 열린다
 """
 
 import contextlib
@@ -116,7 +118,7 @@ def build(with_calendar: bool = False) -> MCPServer:
     return server
 
 
-mcp = build()  # 알파 참가자가 쓰는 주소(/mcp)
+mcp = build()  # 알파 참가자가 쓰는 주소(MJC_ALPHA_KEY)와 서버 안 확인용 /mcp
 demo = build(with_calendar=True)  # 주소를 공개하지 않고 시연 기기에만 등록하는 주소(MJC_DEMO_KEY)
 
 
@@ -131,29 +133,42 @@ def transport_security(public_hosts: str | None = None) -> TransportSecuritySett
     )
 
 
-# 시연 주소의 키는 소문자 hex 32자리만 받는다(openssl rand -hex 16 출력). 경로를 운영자가 자유롭게 적으면
+# 알파·시연 주소의 키는 소문자 hex 32자리만 받는다(openssl rand -hex 16 출력). 경로를 운영자가 자유롭게 적으면
 # ., .., 끝 슬래시, {x} 같은 값이 공개 주소나 다른 주소에 걸릴 수 있어, 경로는 코드가 /<키>/mcp로 만든다.
-_DEMO_KEY = re.compile(r"[0-9a-f]{32}")
+_KEY = re.compile(r"[0-9a-f]{32}")
 
 
-def app(demo_key: str | None = None) -> Starlette:
-    """공개 주소(/mcp)와, 시연 키가 정해져 있으면 시연 주소(/<키>/mcp)를 한 프로세스에 올린다.
-
-    한 프로세스에 두어야 학교 서버 요청 상한(common/limits.py)을 두 주소가 함께 센다.
-    """
-    key = (os.environ.get("MJC_DEMO_KEY", "") if demo_key is None else demo_key).strip()
-    servers = [(mcp, "/mcp")]
-    if key and not _DEMO_KEY.fullmatch(key):
-        # 값을 잘못 적어도 알파 주소까지 멈추지 않게 시연 주소만 열지 않는다. 키 값은 기록에 남기지 않는다.
+def _key(name: str, value: str | None, label: str) -> str:
+    """키를 읽는다. 형식이 틀리면 그 주소만 열지 않고 나머지는 계속 띄운다. 키 값은 기록에 남기지 않는다."""
+    key = (os.environ.get(name, "") if value is None else value).strip()
+    if key and not _KEY.fullmatch(key):
         logging.getLogger(__name__).warning(
-            "MJC_DEMO_KEY 값이 형식(소문자 hex 32자리)에 맞지 않아 시연 주소를 열지 않았습니다."
+            "%s 값이 형식(소문자 hex 32자리)에 맞지 않아 %s 주소를 열지 않았습니다.", name, label
         )
-    elif key:
-        servers.append((demo, f"/{key}/mcp"))
-    security = transport_security()
+        return ""
+    return key
+
+
+def app(demo_key: str | None = None, alpha_key: str | None = None) -> Starlette:
+    """알파 주소와 시연 주소(/<키>/mcp)를 키가 있을 때만 열고, 키 없는 /mcp는 서버 안에서만 연다.
+
+    한 프로세스에 두어야 학교 서버 요청 상한(common/limits.py)을 모든 주소가 함께 센다.
+    """
+    alpha = _key("MJC_ALPHA_KEY", alpha_key, "알파")
+    key = _key("MJC_DEMO_KEY", demo_key, "시연")
+    if key and key == alpha:
+        logging.getLogger(__name__).warning("MJC_DEMO_KEY가 MJC_ALPHA_KEY와 같아 시연 주소를 열지 않았습니다.")
+        key = ""
+    public = transport_security()
+    # 터널을 거친 요청은 Host가 공개 주소라서, 안쪽 Host만 허용한 /mcp에서는 거부된다(421).
+    servers = [(mcp, "/mcp", transport_security(""))]
+    if alpha:
+        servers.append((mcp, f"/{alpha}/mcp", public))
+    if key:
+        servers.append((demo, f"/{key}/mcp", public))
     routes = []
     managers = []
-    for server, route in servers:
+    for server, route, security in servers:
         sub = server.streamable_http_app(
             streamable_http_path=route,
             json_response=True,
@@ -177,7 +192,8 @@ def app(demo_key: str | None = None) -> Starlette:
 
 def main() -> None:
     logging.basicConfig(stream=sys.stderr, level=logging.INFO)
-    uvicorn.run(app(), host=HOST, port=int(os.environ.get("PORT", "8001")), log_level="info")
+    # 접속 기록에는 요청 경로(비밀 주소)와 접속 주소(IP)가 남으므로 끈다.
+    uvicorn.run(app(), host=HOST, port=int(os.environ.get("PORT", "8001")), log_level="info", access_log=False)
 
 
 if __name__ == "__main__":
