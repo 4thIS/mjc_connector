@@ -37,6 +37,7 @@ from mjc_connector.eligibility import (  # noqa: E402
     Profile,
     evaluate,
 )
+from mjc_connector.tool import _PLACEHOLDER_BODIES  # noqa: E402
 
 FIELDS = ("grades", "departments", "statuses", "apply_start", "apply_end")
 FIELD_NAMES = {"grades": "대상 학년", "departments": "대상 학과", "statuses": "재학 상태", "apply_start": "시작일", "apply_end": "마감일"}
@@ -101,7 +102,7 @@ def _quote_or_image(sentence: str, body: str | None, has_images: bool = False, v
     sentence = (sentence or "").strip()
     if not sentence:
         return {}
-    if not body or _flat(sentence) in _flat(body):
+    if body is None or _flat(sentence) in _flat(body):
         return {"quote": sentence}
     marked_image, candidates, current = False, [], ""
     for part in re.split(r"\s/\s", sentence):
@@ -168,16 +169,24 @@ def to_extraction(label: dict, body: str | None = None, has_images: bool = False
 
 
 def _verdict(label: dict, detail: dict, profile: Profile, today: date | None = None) -> str:
-    """판정일(today)을 주지 않으면 작성일로 고정한다(같은 입력이면 같은 결과)."""
+    """판정일(today)을 주지 않으면 작성일로 고정한다(같은 입력이면 같은 결과).
+
+    글자 없는 공지의 안내 문구는 evaluate_eligibility 도구와 똑같이 본문으로 쓰지 않는다.
+    """
     posted = date.fromisoformat(label["작성일"])
+    body = detail.get("body") or ""
+    no_text = body in _PLACEHOLDER_BODIES
+    if no_text:
+        body = ""
     return evaluate(
         profile,
-        to_extraction(label, detail.get("body") or None, bool(detail.get("body_images"))),
-        detail.get("body") or "",
+        to_extraction(label, body, bool(detail.get("body_images"))),
+        body,
         today or posted,
         posted,
         has_attachments=bool(detail.get("attachments")),
         body_truncated=bool(detail.get("truncated")),
+        body_has_no_text=no_text,
         has_body_images=bool(detail.get("body_images")),
     ).verdict
 
