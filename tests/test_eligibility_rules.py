@@ -391,3 +391,41 @@ def test_t63_rejection_by_body_quote_is_verified_even_with_assumptions():
     v = _run({"organizer": "school", "apply_end": {"value": "2026-11-05", "quote": "신청 마감일(11월 5일 17:00)"}}, body=body)
     assert v.verdict == "불가"
     assert v.confidence == "verified"
+
+
+# 이미지의 작은 글씨를 읽지 못했을 때의 안내(dh-30)
+
+_STATED = {
+    "grades": {"value": "ANY", "quote": "전 학년"},
+    "departments": {"value": "ANY", "quote": "전 학과"},
+    "statuses": {"value": ["재학"], "quote": "재학생"},
+    "apply_end": END,
+}
+_STATED_BODY = "대상: 전 학년 전 학과 재학생. " + BODY
+_UNREAD = "본문 이미지를 모두 읽지 못했다"
+
+
+def test_t67_unread_images_are_mentioned_without_changing_the_verdict():
+    v = _run_img(_STATED, body=_STATED_BODY)
+    assert (v.verdict, v.confidence) == ("가능", "verified")
+    assert _UNREAD in v.answer_guide and "작은 글씨" in v.answer_guide and "원본 이미지" in v.answer_guide
+
+
+def test_t67b_unread_images_are_mentioned_for_every_verdict():
+    rejected = _run_img(_STATED, body=_STATED_BODY, profile={**PROFILE, "status": "휴학"})
+    unsure = _run_img({"organizer": "school", "apply_end": END})
+    assert (rejected.verdict, unsure.verdict) == ("불가", "확인 필요")
+    assert _UNREAD in rejected.answer_guide and _UNREAD in unsure.answer_guide
+
+
+def test_t67c_no_mention_when_images_were_read_or_absent():
+    assert _UNREAD not in _run_img({**_STATED, "images_checked": True}, body=_STATED_BODY).answer_guide
+    assert _UNREAD not in _run(_STATED, body=_STATED_BODY).answer_guide
+
+
+def test_t67d_tool_tells_the_host_to_leave_images_unchecked():
+    """작은 글씨를 읽지 못했으면 images_checked를 false로 두라는 안내가 도구 설명과 입력 설명에 있다."""
+    from mjc_connector.tool import evaluate_eligibility
+
+    assert "작은 글씨" in evaluate_eligibility.__doc__
+    assert "작은 글씨" in Extraction.model_fields["images_checked"].description
