@@ -91,7 +91,7 @@ class Extraction(BaseModel):
     )
     images_checked: bool = Field(
         default=False,
-        description="본문 이미지를 모두 읽고(get_notice_image) 대상 문구를 확인했으면 true. 이미지가 없으면 무시된다",
+        description="본문 이미지를 모두 읽고(get_notice_image) 대상 문구를 확인했으면 true. 작은 글씨를 포함해 읽지 못한 글이 있으면 false. 이미지가 없으면 무시된다",
     )
     refers_elsewhere: _Evidence | None = Field(
         default=None,
@@ -478,7 +478,7 @@ _NOT_ASSUMED_ATTACHMENT = "공지에 적혀 있지 않고, 읽지 않은 첨부 
 _NOT_ASSUMED_ELSEWHERE = "공지가 대상·조건을 다른 곳에서 보라고 안내해, 대상을 추정하지 않았습니다."
 _NOT_ASSUMED_TRUNCATED = "공지 본문이 길어 잘려서, 잘린 부분에 대상이 있을 수 있어 추정하지 않았습니다."
 _NOT_ASSUMED_NO_TEXT = "공지 본문에 글이 없어, 대상이 적혀 있는지 알 수 없어 추정하지 않았습니다."
-_NOT_ASSUMED_IMAGES = "공지 본문에 이미지가 있는데 이미지를 읽었다는 표시가 없어, 이미지에 대상이 있을 수 있어 추정하지 않았습니다."
+_NOT_ASSUMED_IMAGES = "공지 본문에 이미지가 있는데 이미지를 모두 읽었다는 표시가 없어, 이미지에 대상이 있을 수 있어 추정하지 않았습니다."
 _IMAGE_CHECKED_NOTE = " 본문 이미지는 AI가 읽은 결과에 기대므로 원본 이미지를 확인하세요."
 _NOT_MAPPED = "대상을 적은 근거는 있지만 값으로 옮기지 못해 판정에 쓰지 않았습니다."
 
@@ -503,6 +503,10 @@ _GUIDE_NOT_YET = " 아직 기간 전이니, 시작일부터 할 수 있다는 �
 _GUIDE_NOT_YET_UNSURE = " 기간 시작 전이라는 점도 전한다(할 수 있다고 말하지 않는다)."
 _GUIDE_NOTICE = " 결과와 함께 notice 문구(학교 공식 서비스가 아니며 최종 확인은 공지 원문·담당 부서)를 전한다."
 _GUIDE_ATTACHMENT = " 첨부 파일은 읽지 않았으니 첨부도 확인하라고 안내한다."
+_GUIDE_IMAGES_UNREAD = (
+    " 본문 이미지를 모두 읽지 못했다는 점을 전하고, 이미지(작은 글씨 포함)에 예외 조건이 있을 수 있으니"
+    " 원본 이미지를 직접 확인하라고 안내한다."
+)
 _GUIDE_IMAGE = " 이미지에서 읽은 내용에 기댄 결과라 확정이 아니므로, 원본 이미지를 직접 확인하라고 안내한다."
 _GUIDE_IMAGE_REJECT = (
     " 이미지에서 읽은 내용으로 나온 불가라 확정이 아니다. 불가와 함께 '확인 필요'라고 밝히고,"
@@ -744,7 +748,9 @@ def evaluate(
             d_day=(extraction.apply_end.value - today).days,
         )
 
-    guide = answer_guide(verdict, confidence, reasons, has_attachments, has_body_images)
+    guide = answer_guide(
+        verdict, confidence, reasons, has_attachments, has_body_images, images_unread=has_body_images and not extraction.images_checked
+    )
     return Verdict(
         verdict=verdict,
         confidence=confidence,
@@ -757,7 +763,12 @@ def evaluate(
 
 
 def answer_guide(
-    verdict: str, confidence: str, reasons: list[Reason], has_attachments: bool, has_body_images: bool = False
+    verdict: str,
+    confidence: str,
+    reasons: list[Reason],
+    has_attachments: bool,
+    has_body_images: bool = False,
+    images_unread: bool = False,
 ) -> str:
     """판정 결과에 붙는 답변 안내를 만든다. 조건표는 판정 명세 5절 "답변 안내 조건표"를 따른다.
 
@@ -772,7 +783,8 @@ def answer_guide(
     5. 기간 전: 마감이 지나지 않았고 시작일이 아직이면. 가능·verified·시작일 본문 인용일 때만 "할 수 있다",
        그 밖의 가능·확인 필요에는 "기간 시작 전"만. 불가에는 붙이지 않는다.
     6. 첨부: 첨부가 있으면.
-    7. notice: 항상(학교 공식 서비스 아님, 최종 확인은 원문·담당 부서).
+    7. 읽지 못한 이미지: 본문 이미지가 있는데 모두 읽었다는 표시(images_checked)가 없으면. 판정은 바꾸지 않는다.
+    8. notice: 항상(학교 공식 서비스 아님, 최종 확인은 원문·담당 부서).
     """
     judged = [r for r in reasons if r.field in _JUDGED]
     end = next(r for r in reasons if r.field == "apply_end")
@@ -807,5 +819,7 @@ def answer_guide(
         parts.append(_GUIDE_NOT_YET if sure else _GUIDE_NOT_YET_UNSURE)
     if has_attachments:
         parts.append(_GUIDE_ATTACHMENT)
+    if images_unread:
+        parts.append(_GUIDE_IMAGES_UNREAD)
     parts.append(_GUIDE_NOTICE)
     return "".join(parts)

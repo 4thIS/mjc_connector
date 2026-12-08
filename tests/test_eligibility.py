@@ -569,7 +569,7 @@ def _reasons(**over):
         ("불가", "verified", {"apply_start": ("not_yet", "text_quote"), "grades": ("mismatch", "text_quote")}, False, [], ["기간 시작 전", "시작일부터"]),
         # 행 6: 첨부
         ("가능", "verified", {}, True, ["첨부"], []),
-        # 행 7: notice는 항상
+        # 행 8: notice는 항상
         ("불가", "verified", {"grades": ("mismatch", "text_quote")}, False, ["notice"], []),
     ],
 )
