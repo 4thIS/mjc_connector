@@ -429,3 +429,100 @@ def test_t67d_tool_tells_the_host_to_leave_images_unchecked():
 
     assert "작은 글씨" in evaluate_eligibility.__doc__
     assert "작은 글씨" in Extraction.model_fields["images_checked"].description
+
+
+# 이미지 대체 텍스트(설명 글)를 근거로 쓸 때(dh-39). 표시는 MCP ms-06이 본문에 넣는다
+
+def _alt(text: str) -> str:
+    return f"[이미지 대체 텍스트] {text} [/이미지 대체 텍스트]"
+
+
+_ALT_FIELDS = {
+    "grades": {"value": "ANY", "quote": "전 학년"},
+    "departments": {"value": "ANY", "quote": "전 학과"},
+    "statuses": {"value": ["재학"], "quote": "재학생"},
+    "apply_end": {"value": "2026-11-11", "quote": "11월 11일까지"},
+    "images_checked": True,
+}
+_ALT_BODY = _alt("대상: 전 학년 전 학과 재학생. 11월 11일까지 신청")
+
+
+def test_t68_alt_only_notice_is_judged_but_not_definitive():
+    v = _run_img(_ALT_FIELDS, body=_ALT_BODY)
+    assert (v.verdict, v.confidence) == ("가능", "image_unverified")
+    assert {r.source for r in v.reasons if r.field != "apply_start"} == {"alt_quote"}
+    assert "재학생" in _reason(v, "statuses").evidence and "설명 글" in _reason(v, "statuses").evidence
+    assert "설명 글" in v.answer_guide and "원본" in v.answer_guide
+    assert "이미지에서 읽은" not in v.answer_guide  # AI가 이미지에서 읽은 값과 구분해 말한다
+
+
+def test_t68b_alt_mismatch_is_rejected_but_not_definitive():
+    v = _run_img(_ALT_FIELDS, body=_ALT_BODY, profile={**PROFILE, "status": "휴학"})
+    assert (v.verdict, v.confidence) == ("불가", "image_unverified")
+    assert "확정이 아니" in v.answer_guide and "확인 필요" in v.answer_guide and "설명 글" in v.answer_guide
+
+
+def test_t68c_body_text_wins_when_the_quote_is_in_both():
+    body = "대상: 전 학년 전 학과 재학생. 11월 11일까지 신청\n" + _alt("재학생 11월 11일까지")
+    v = _run_img(_ALT_FIELDS, body=body)
+    assert (v.verdict, v.confidence) == ("가능", "verified")
+    assert "설명 글" not in v.answer_guide
+
+
+def test_t68d_alt_fills_only_what_the_body_does_not_say():
+    body = "대상: 전 학년 전 학과 재학생\n" + _alt("11월 11일까지 신청")
+    v = _run_img(_ALT_FIELDS, body=body)
+    assert (v.verdict, v.confidence) == ("가능", "image_unverified")
+    assert (_reason(v, "statuses").source, _reason(v, "apply_end").source) == ("text_quote", "alt_quote")
+
+
+def test_t68e_text_mismatch_stays_definitive_with_alt_evidence():
+    body = "대상: 전 학년 전 학과 재학생\n" + _alt("11월 11일까지 신청")
+    v = _run_img(_ALT_FIELDS, body=body, profile={**PROFILE, "status": "휴학"})
+    assert (v.verdict, v.confidence) == ("불가", "verified")
+
+
+def test_t68f_dates_in_alt_are_checked_like_body_dates():
+    wrong_day = _run_img({**_ALT_FIELDS, "apply_end": {"value": "2026-11-12", "quote": "11월 11일까지"}}, body=_ALT_BODY)
+    assert _reason(wrong_day, "apply_end").source == "unverified_quote"
+    wrong_year = evaluate(
+        parse_profile(PROFILE),
+        Extraction.model_validate({**_ALT_FIELDS, "apply_end": {"value": "2027-11-11", "quote": "11월 11일까지"}}),
+        _ALT_BODY, TODAY, date(2026, 11, 1), has_body_images=True,
+    )
+    assert _reason(wrong_year, "apply_end").source == "unverified_quote"
+
+
+def test_t68g_alt_without_an_openable_image_is_not_assumed():
+    """주소 없는 이미지의 설명 글만 있는 공지: 이미지에 대상이 있을 수 있는데 볼 수 없으므로 추정하지 않는다."""
+    fields = {"organizer": "school", "apply_end": {"value": "2026-11-11", "quote": "11월 11일까지"}}
+    v = _run(fields, body=_alt("11월 11일까지 신청"))
+    assert v.verdict == "확인 필요"
+    assert (_reason(v, "apply_end").source, _reason(v, "grades").source) == ("alt_quote", "missing")
+
+
+def test_t68h_removing_alt_does_not_join_body_text_into_a_false_quote():
+    v = _run_img({**_ALT_FIELDS, "statuses": {"value": ["재학"], "quote": "재학생만"}}, body="재학생" + _alt("사진") + "만 " + _ALT_BODY)
+    assert _reason(v, "statuses").source == "unverified_quote"
+
+
+def test_t68i_marker_in_the_quote_and_cut_marker_are_read_as_alt():
+    quoted = {**_ALT_FIELDS, "statuses": {"value": ["재학"], "quote": "[이미지 대체 텍스트] 대상: 전 학년 전 학과 재학생"}}
+    assert _reason(_run_img(quoted, body=_ALT_BODY), "statuses").source == "alt_quote"
+    cut = _ALT_BODY[: _ALT_BODY.index("[/")]  # 길이 제한으로 끝 표시가 잘린 본문
+    assert _reason(_run_img(_ALT_FIELDS, body=cut), "statuses").source == "alt_quote"
+
+
+def test_t68j_past_deadline_in_alt_asks_for_the_next_round():
+    v = _run_img(_ALT_FIELDS, body=_ALT_BODY, today=date(2026, 11, 20))
+    assert (v.verdict, v.confidence) == ("불가", "image_unverified")
+    assert v.answer_guide.startswith("먼저: 이미지 설명 글의 기간") and "다음 차수" in v.answer_guide
+
+
+def test_t68k_reference_in_alt_blocks_assumption_and_other_conditions_keep_the_source():
+    fields = {"organizer": "school", "images_checked": True, "apply_end": END}
+    body = BODY + "\n" + _alt("자세한 대상은 별도 공고 참고. 미혼")
+    v = _run_img({**fields, "refers_elsewhere": {"quote": "별도 공고 참고"}}, body=body)
+    assert _reason(v, "grades").source == "missing"
+    v = _run_img({**fields, "other_conditions": [{"text": "미혼", "quote": "미혼"}]}, body=body)
+    assert v.other_conditions[0].source == "alt_quote" and v.confidence == "image_unverified"

@@ -14,7 +14,9 @@ KST = timezone(timedelta(hours=9))
 # 글자가 없는 공지면 get_notice는 본문 자리에 안내 문구를 넣는다. 이 문구는 공지 원문이 아니므로 판정의 본문으로 쓰지 않는다
 # (AI가 이 문구를 인용해도 근거가 되지 않게). _EMPTY_BODY는 MCP 리포 ms-05부터 생긴다.
 _PLACEHOLDER_BODIES = frozenset(
-    text for text in (getattr(notices, "_IMAGE_ONLY_BODY", None), getattr(notices, "_EMPTY_BODY", None)) if text
+    text
+    for name in ("_IMAGE_ONLY_BODY", "_EMPTY_BODY", "_EMPTY_BODY_WITH_ATTACHMENTS")
+    if (text := getattr(notices, name, None))
 )
 
 
@@ -32,6 +34,9 @@ def evaluate_eligibility(notice_id: str, profile: Profile, extraction: Extractio
        - 각 값의 근거가 되는 본문 문장을 quote에 **원문 그대로** 옮겨 적는다. 바꿔 쓰면 근거로 인정되지 않는다.
        - 날짜의 quote에는 그 날짜(월·일)가 적힌 부분을 넣는다. 다른 날짜가 적힌 문장은 근거로 인정되지 않는다.
        - 이미지에서 읽은 값이면 quote 대신 from_image를 true로 둔다.
+       - 본문의 [이미지 대체 텍스트] … [/이미지 대체 텍스트]는 공지를 올린 사람이 이미지에 붙인 설명 글이다. 같은 조건이
+         본문 글에 있으면 본문 문장을 quote에 넣고, 본문 글에 없을 때만 설명 글의 문장을 quote에 넣는다(표시는 뺀다).
+         둘이 다르면 본문 글을 따른다. 설명 글이 근거인 결과는 확정이 아니다.
        - 제한이 없다고 적혀 있으면 value를 "ANY"로 두고, 그렇게 적힌 본문 문장을 quote에 넣는다.
          이미지에서만 읽은 "제한 없음"은 "ANY"로 인정되지 않는다.
        - 공지에 대상이 적혀 있지 않으면 null로 둔다(빈 목록은 보내지 않는다). 추측해서 채우지 않는다.
