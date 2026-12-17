@@ -14,6 +14,7 @@ EXPECTED_TOOLS = {
     "search_notices",
     "get_notice",
     "list_departments",
+    "search_departments",
     "evaluate_eligibility",
     "get_notice_image",
     "show_notice_image",

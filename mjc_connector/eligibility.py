@@ -25,10 +25,11 @@ DEPARTMENT_NAMES: frozenset[str] = frozenset(DEPARTMENTS.values())
 
 Result = Literal["match", "mismatch", "unknown", "not_yet"]
 Source = Literal[
-    "text_quote", "image_read", "missing", "unverified_quote", "unrecognized_value", "assumed"
+    "text_quote", "alt_quote", "image_read", "missing", "unverified_quote", "unrecognized_value", "assumed"
 ]
 
 IMAGE_EVIDENCE = "이미지에서 읽은 값입니다. 원본 이미지를 직접 확인하세요."
+ALT_EVIDENCE = " (이미지에 붙은 설명 글이 근거입니다. 이미지에 다른 조건이 더 있을 수 있으니 원본을 확인하세요.)"
 
 
 class Profile(BaseModel):
@@ -108,7 +109,7 @@ class Reason(BaseModel):
 
 class OtherConditionResult(BaseModel):
     text: str = Field(description="판정에 넣지 않은 자격 조건(AI가 공지에서 뽑은 그대로)")
-    source: Source = Field(description="근거 종류: text_quote(본문 인용 확인) / image_read(이미지에서 읽음) / unverified_quote(확인 안 됨)")
+    source: Source = Field(description="근거 종류: text_quote(본문 인용 확인) / alt_quote(이미지에 붙은 설명 글 인용 확인) / image_read(이미지에서 읽음) / unverified_quote(확인 안 됨)")
     evidence: str = Field(description="본문 인용, 이미지 확인 안내, 또는 근거가 확인되지 않았다는 안내")
 
 
@@ -121,7 +122,7 @@ class Verdict(BaseModel):
     verdict: Literal["가능", "불가", "확인 필요"]
     confidence: Literal["verified", "image_unverified", "partial", "assumed"] = Field(
         description="verified: 모든 근거가 본문 인용(불가는 본문 인용 불일치가 하나라도 있으면 다른 근거와 관계없이 verified) "
-        "/ image_unverified: 이미지에서 읽은 값이 판정에 쓰임 / partial: 근거가 없거나 확인되지 않은 값이 있음 / assumed: 공지에 적혀 있지 않은 대상을 "
+        "/ image_unverified: 이미지에서 읽은 값이나 이미지에 붙은 설명 글이 판정에 쓰임 / partial: 근거가 없거나 확인되지 않은 값이 있음 / assumed: 공지에 적혀 있지 않은 대상을 "
         "규칙으로 채움(추정)"
     )
     reasons: list[Reason]
@@ -160,11 +161,31 @@ def _normalize(text: str) -> str:
     return "".join(unicodedata.normalize("NFKC", text).split())
 
 
+# get_notice가 본문의 이미지 자리에 넣는 대체 텍스트 표시(MCP ms-06). 본문이 길이 제한으로 잘리면 끝 표시가 없을 수 있다.
+_ALT_OPEN, _ALT_CLOSE = "[이미지 대체 텍스트]", "[/이미지 대체 텍스트]"
+_ALT_SPAN = re.compile(re.escape(_ALT_OPEN) + r"(.*?)(?:" + re.escape(_ALT_CLOSE) + r"|\Z)", re.S)
+_ALT_HOLE = "\ufffc"  # 대체 텍스트를 뺀 자리. 앞뒤 본문이 이어져 없는 문장이 생기지 않게 남긴다
+
+
+def _without_alt(body: str) -> str:
+    """대체 텍스트를 뺀, 공지 화면에 보이는 본문 글."""
+    return _ALT_SPAN.sub(_ALT_HOLE, body)
+
+
+def _without_marks(text: str) -> str:
+    """대체 텍스트의 내용은 두고 표시만 뺀다(AI가 표시까지 인용해도 같게 본다)."""
+    return text.replace(_ALT_OPEN, "").replace(_ALT_CLOSE, "")
+
+
 def _source(condition: _Evidence, body: str) -> Source:
     """값을 믿을 근거가 무엇인지 정한다(명세 3절 2~6번)."""
     # 공백만 있는 인용은 정규화하면 빈 문자열이라 어디에나 "있게" 되므로 근거로 보지 않는다.
-    if condition.quote and condition.quote.strip() and _normalize(condition.quote) in _normalize(body):
+    quote = _normalize(_without_marks(condition.quote or ""))
+    if quote and quote in _normalize(_without_alt(body)):
         return "text_quote"
+    # 본문 글에는 없고 대체 텍스트에서(또는 걸쳐서) 확인되는 인용(명세 3절 2-1번)
+    if quote and quote in _normalize(_without_marks(body)):
+        return "alt_quote"
     if condition.from_image:
         return "image_read"
     return "unverified_quote"
@@ -463,6 +484,8 @@ def _year_is_consistent(quote: str, value: date, posted_on: date | None) -> bool
 def _evidence(condition: _Evidence, source: Source, note: str = "") -> str:
     if source == "text_quote":
         return condition.quote or ""
+    if source == "alt_quote":
+        return _without_marks(condition.quote or "").strip() + ALT_EVIDENCE
     if source == "image_read":
         return IMAGE_EVIDENCE
     return note
@@ -499,6 +522,7 @@ _GUIDE_NEXT_ROUND_IMAGE = (
     "먼저: 이미지에서 읽은 기간이 지난 것으로 보인다. 답하기 전에, 지금 넣은 차수 다음 차수가 있으면 그 차수가 끝났는지"
     " 따지지 말고 그 차수 기간으로 다시 판정한다(끝났는지는 이 도구가 가린다). 다음 차수가 없으면 이미지의 날짜를 원본에서 확인하라고 전한다. "
 )
+_GUIDE_NEXT_ROUND_ALT = _GUIDE_NEXT_ROUND_IMAGE.replace("이미지에서 읽은 기간", "이미지 설명 글의 기간")
 _GUIDE_NOT_YET = " 아직 기간 전이니, 시작일부터 할 수 있다는 점을 함께 전한다."
 _GUIDE_NOT_YET_UNSURE = " 기간 시작 전이라는 점도 전한다(할 수 있다고 말하지 않는다)."
 _GUIDE_NOTICE = " 결과와 함께 notice 문구(학교 공식 서비스가 아니며 최종 확인은 공지 원문·담당 부서)를 전한다."
@@ -512,11 +536,18 @@ _GUIDE_IMAGE_REJECT = (
     " 이미지에서 읽은 내용으로 나온 불가라 확정이 아니다. 불가와 함께 '확인 필요'라고 밝히고,"
     " 원본 이미지를 직접 확인하라고 안내한다."
 )
+_GUIDE_ALT = (
+    " 이미지에 붙은 설명 글(alt_quote)이 근거인 항목은 그렇게 밝히고, 이미지에 다른 조건이 더 있을 수 있으니"
+    " 원본을 직접 확인하라고 안내한다."
+)
+_GUIDE_ALT_REJECT = " 이미지에 붙은 설명 글로 나온 불가라 확정이 아니다. 불가와 함께 '확인 필요'라고 밝힌다."
 _GUIDE_IMAGE_REASON = (
     " 이미지에서 읽은 값으로 맞지 않은 항목은 확정이 아니므로, 그 항목은 원본 이미지를 직접 확인하라고 함께 안내한다."
 )
 # 불가를 만드는 근거: 공지에서 읽은 값(본문 인용·이미지). 추정한 대상은 불가를 만들지 않는다.
-_REJECTING = ("text_quote", "image_read")
+_REJECTING = ("text_quote", "alt_quote", "image_read")
+# 서버가 글자로 확인한 인용. 확정 근거는 text_quote뿐이다.
+_QUOTED = ("text_quote", "alt_quote")
 
 
 def _membership(
@@ -558,8 +589,8 @@ def _membership(
                 evidence="허용된 값 목록에 없는 표현이라 판정에 쓰지 않았습니다.",
             )
     source = _source(condition, body)
-    # "ANY"(제한 없음)는 본문에서 확인된 인용이 있을 때만 인정한다. 이미지에서 읽은 "ANY"도 쓰지 않는다.
-    if source == "unverified_quote" or (condition.value == "ANY" and source != "text_quote"):
+    # "ANY"(제한 없음)는 본문이나 대체 텍스트에서 확인된 인용이 있을 때만 인정한다. 이미지에서 읽은 "ANY"도 쓰지 않는다.
+    if source == "unverified_quote" or (condition.value == "ANY" and source not in _QUOTED):
         return Reason(
             field=name,
             result="unknown",
@@ -588,12 +619,15 @@ def _date(name: str, condition: DateCondition, today: date, body: str, posted_on
         )
     # 본문에 있는 인용이라도 그 안에 이 날짜가 없으면 다른 날짜를 근거로 댄 것이다.
     # 이미지에서 읽은 값은 본문 근거가 없으므로 대조하지 않는다.
-    quote = condition.quote or ""
+    quote = _without_marks(condition.quote or "")
+    quoted = source in _QUOTED
+    # 본문 글에 있는 인용은 본문 글에서만 자리를 찾는다(본문이 기준, 대체 텍스트는 보조).
+    where = _without_alt(body) if source == "text_quote" else _without_marks(body)
     # 인용이 본문에 나온 자리마다 주변 글과 함께 본다. 같은 인용이 여러 번 나오면 어느 자리인지 모르므로 모두에서 맞아야 한다.
-    places = _quote_places(quote, body) if source == "text_quote" else []
+    places = _quote_places(quote, where) if quoted else []
     # 추출기(body_dates)가 읽어 낸 날짜는 통과 근거로 쓰지 않는다. 추출기가 사람 수·일수·시각을 날짜로 잘못 읽어도
     # 그 날짜가 근거로 통과하지 않게, 월·일은 인용에 직접 적혀 있어야 한다(추출기는 아래 연도 확인에만 쓴다).
-    if source == "text_quote" and not (
+    if quoted and not (
         places and all(_quote_has_date_at(text, start, end, condition.value) for text, start, end, _ in places)
     ):
         return Reason(
@@ -603,7 +637,7 @@ def _date(name: str, condition: DateCondition, today: date, body: str, posted_on
             evidence="근거 인용에 이 날짜가 들어 있지 않아 판정에 쓰지 않았습니다.",
         )
     # 연도 확인(명세 3절 9번 C). 월·일은 위 B가 인용에서 확인했으니, 여기서는 연도만 본다.
-    if source == "text_quote" and not all(_year_is_consistent(around, condition.value, posted_on) for *_, around in places):
+    if quoted and not all(_year_is_consistent(around, condition.value, posted_on) for *_, around in places):
         return Reason(
             field=name,
             result="unknown",
@@ -664,7 +698,7 @@ def evaluate(
     # 본문에 이미지가 없는 공지의 '이미지에서 읽은' 참조는 확인 안 된 참조와 같다(결정 2026-12-06).
     if elsewhere is not None and _has_evidence(elsewhere):
         src = _source(elsewhere, body)
-        if src == "text_quote" or (src == "image_read" and has_body_images):
+        if src in _QUOTED or (src == "image_read" and has_body_images):
             reasons_blocked.append(_NOT_ASSUMED_ELSEWHERE)
     if has_attachments:
         reasons_blocked.append(_NOT_ASSUMED_ATTACHMENT)
@@ -672,7 +706,9 @@ def evaluate(
         reasons_blocked.append(_NOT_ASSUMED_TRUNCATED)
     # 본문에 글이 없으면(get_notice가 안내 문구를 넣은 공지) '적혀 있지 않음'을 판단할 수 없다.
     # 이미지가 있는 공지는 아래 이미지 규칙(images_checked)이 대신 판단한다.
-    if body_has_no_text and not has_body_images:
+    # 대체 텍스트만 있고 열 수 있는 이미지가 없는 공지도 같다(이미지에 대상이 있어도 볼 수 없다).
+    only_alt = _ALT_OPEN in body and not _without_alt(body).replace(_ALT_HOLE, "").strip()
+    if (body_has_no_text or only_alt) and not has_body_images:
         reasons_blocked.append(_NOT_ASSUMED_NO_TEXT)
     if has_body_images and not extraction.images_checked:
         reasons_blocked.append(_NOT_ASSUMED_IMAGES)
@@ -713,7 +749,7 @@ def evaluate(
     # 공지에서 읽은 값(본문 인용·이미지)이 맞지 않으면 불가. 이미지 값으로 나온 불가는 확정이 아니라고 안내한다
     # (결정 2026-12-05). 추정한 대상과 맞지 않는 것은 불가로 만들지 않는다. 본문에 이미지가 없는 공지에서
     # '이미지에서 읽었다'는 값은 근거가 될 이미지가 없으므로 불가를 만들지 않는다.
-    rejecting = _REJECTING if has_body_images else ("text_quote",)
+    rejecting = _REJECTING if has_body_images else _QUOTED
     if any(r.result == "mismatch" and r.source in rejecting for r in judged):
         verdict = "불가"
     elif any(r.result == "mismatch" for r in judged):
@@ -731,7 +767,7 @@ def evaluate(
         # 본문 인용으로 확인된 불일치가 있으면 확정, 이미지 불일치로만 나왔으면 확정이 아니다(4절 1·2번)
         text_rejected = any(r.result == "mismatch" and r.source == "text_quote" for r in judged)
         confidence = "verified" if text_rejected else "image_unverified"
-    elif "image_read" in sources or image_assumed:
+    elif "image_read" in sources or "alt_quote" in sources or image_assumed:
         confidence = "image_unverified"
     elif any(s in ("missing", "unverified_quote", "unrecognized_value") for s in sources):
         confidence = "partial"
@@ -779,7 +815,7 @@ def answer_guide(
     3. 추정: 불가가 아닌데 추정한 값이 있으면.
     4. 이미지: 가능인데 이미지에서 읽은 값에 기댔으면(image_unverified). 불가가 이미지 불일치로만 나왔으면 확정이
        아니라 확인 필요라고 함께 밝히라는 안내. 본문 인용으로 확정된 불가에 이미지 불일치가 섞여 있으면 그 항목은
-       확정이 아니라는 안내.
+       확정이 아니라는 안내. 이미지에 붙은 설명 글(대체 텍스트)이 근거면 AI가 읽은 값과 구분해 안내한다.
     5. 기간 전: 마감이 지나지 않았고 시작일이 아직이면. 가능·verified·시작일 본문 인용일 때만 "할 수 있다",
        그 밖의 가능·확인 필요에는 "기간 시작 전"만. 불가에는 붙이지 않는다.
     6. 첨부: 첨부가 있으면.
@@ -793,27 +829,35 @@ def answer_guide(
     # 센다. 추정 불일치는 불가를 만들지 않아 다음 차수로 다시 판정할 이유를 없애지 않는다.
     # 확인 필요에서는 출처와 관계없이 센다.
     text_mismatched = {r.field for r in judged if r.result == "mismatch" and r.source == "text_quote"}
+    alt_mismatched = {r.field for r in judged if r.result == "mismatch" and r.source == "alt_quote"}
     # 본문에 이미지가 없는 공지의 '이미지 값'은 불가를 만들지 않고, 확인하라고 할 이미지도 없다.
     image_mismatched = (
         {r.field for r in judged if r.result == "mismatch" and r.source == "image_read"} if has_body_images else set()
     )
     if verdict == "불가":
-        mismatched = text_mismatched or image_mismatched
+        mismatched = text_mismatched or (image_mismatched | alt_mismatched)
     else:
         mismatched = {r.field for r in judged if r.result == "mismatch"}
 
     parts = []
     if verdict != "가능" and mismatched == {"apply_end"}:
-        parts.append(_GUIDE_NEXT_ROUND if end.source == "text_quote" else _GUIDE_NEXT_ROUND_IMAGE)
+        parts.append(
+            {"text_quote": _GUIDE_NEXT_ROUND, "alt_quote": _GUIDE_NEXT_ROUND_ALT}.get(end.source, _GUIDE_NEXT_ROUND_IMAGE)
+        )
     parts.append(_GUIDE[verdict])
     if verdict != "불가" and any(r.source == "assumed" for r in judged):
         parts.append(_GUIDE_ASSUMED)
-    if verdict == "가능" and confidence == "image_unverified":
+    alt_used = any(r.source == "alt_quote" for r in reasons)
+    # 대체 텍스트에만 기댄 결과를 "AI가 이미지에서 읽었다"고 말하지 않게 나눈다.
+    image_used = any(r.source == "image_read" or (has_body_images and r.source == "assumed") for r in judged)
+    if verdict == "가능" and confidence == "image_unverified" and (image_used or not alt_used):
         parts.append(_GUIDE_IMAGE)
     if verdict == "불가" and confidence == "image_unverified":
-        parts.append(_GUIDE_IMAGE_REJECT)
+        parts.append(_GUIDE_IMAGE_REJECT if image_mismatched or not alt_mismatched else _GUIDE_ALT_REJECT)
     elif verdict == "불가" and image_mismatched:
         parts.append(_GUIDE_IMAGE_REASON)
+    if alt_used:
+        parts.append(_GUIDE_ALT)
     if start.result == "not_yet" and end.result != "mismatch" and verdict != "불가":
         sure = verdict == "가능" and confidence == "verified" and start.source == "text_quote"
         parts.append(_GUIDE_NOT_YET if sure else _GUIDE_NOT_YET_UNSURE)
